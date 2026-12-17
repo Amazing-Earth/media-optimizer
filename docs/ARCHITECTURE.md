@@ -58,7 +58,7 @@ Data dir (outside the source tree):  mediaopt.db · journal/ · work/ · logs/ �
 1. Copy the verified output next to the original as a hidden `.name.mediaopt-staged` file, hashing while copying, then re-read and compare (works across drives and SMB, never assumes atomic moves).
 2. Re-check the original's size and modification time against the values captured when the job was queued.
 3. Rename original → `.name.mediaopt-original`, then staged → final name. Both are renames inside one folder.
-4. Recovery mode moves the original into `.mediaopt-recovery/` (or the library's recovery folder) with a verified copy if it crosses drives; replace mode deletes it.
+4. Recovery mode moves the original into `.mediaopt-recovery/` (or the library's recovery folder) with a verified copy if it crosses drives; replace mode deletes it. Approving does what the setting `keep_originals` says: off by default, so the original is deleted, but only while the new file is in place with the size that was verified. An original that is still in use is deleted at the next start.
 
 Every step is written to `journal/<id>.json` first. On start-up, unfinished journals are rolled back (before the swap) or forward (after it). Tests simulate a crash at each step.
 

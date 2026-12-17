@@ -42,7 +42,7 @@ Both on an RTX 4090, with the sound and subtitles kept. How much you save depend
 ## Your originals are safe
 
 - **You decide.** By default nothing is replaced until you approve it.
-- **There is a way back.** An approved original moves to a recovery folder. It stays there until you delete it.
+- **Approving deletes the original.** That frees the space at once. If you would rather have a way back, switch on the recovery folder in Settings: approved originals then stay there until you delete them.
 - **Power cuts are covered.** Every replacement is written down step by step, so the app can finish or undo it after a crash.
 - **It stays on your PC.** The app runs on your computer, only listens there, and uploads no videos.
 

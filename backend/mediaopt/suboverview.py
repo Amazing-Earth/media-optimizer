@@ -7,6 +7,7 @@ from .db import Database
 GROUPS = ("picture", "missing", "unchecked", "synced")
 SOURCES = {"online": "an online search", "opensubtitles": "OpenSubtitles", "subsource": "SubSource", "plex": "Plex"}
 _ACTIVE = "s.status IN ('queued','syncing','applying')"
+_NOW = "s.status IN ('syncing','applying')"
 # A request has no file yet. A track without a language tag may be in any language, so it counts.
 _FULL = ("s.forced=0 AND (s.language IS NULL OR s.language=:lang) "
          "AND NOT (s.origin IS NOT NULL AND s.size_bytes IS NULL)")
@@ -20,8 +21,8 @@ def videos(db: Database, language: str) -> list[dict]:
     * ``unchecked``: text that was not compared with the speech yet, or did not pass,
     * ``synced``: text that matches the speech.
 
-    ``state``: ``busy`` (being worked on), ``tried`` (searched before without success), ``attention`` (waits for the
-    user) or ``ready`` (a bulk action would include it).
+    ``state``: ``busy`` (being worked on), ``waiting`` (for its turn), ``tried`` (searched before without success),
+    ``attention`` (waits for the user) or ``ready`` (a bulk action would include it).
     """
     rows = db.query(f"""
         SELECT m.id, m.title, m.year, m.series, m.season, m.episode, m.path, l.kind,
@@ -29,17 +30,21 @@ def videos(db: Database, language: str) -> list[dict]:
           COALESCE(SUM(s.is_text=0 AND {_FULL}), 0) AS picture,
           COALESCE(SUM(s.is_text=1 AND {_FULL} AND s.status IN ('synced','in_sync','rejected','reported')), 0) AS done,
           COALESCE(SUM(s.is_text=1 AND {_FULL} AND s.status='found'), 0) AS new,
-          COALESCE(SUM({_ACTIVE} AND (s.language IS NULL OR s.language=:lang)), 0) AS busy,
+          COALESCE(SUM({_ACTIVE} AND (s.language IS NULL OR s.language=:lang)), 0) AS active,
+          COALESCE(SUM({_NOW} AND (s.language IS NULL OR s.language=:lang)), 0) AS busy,
           COALESCE(SUM(s.request IS NOT NULL AND s.size_bytes IS NULL AND s.language=:lang AND NOT {_ACTIVE}
                        AND s.status<>'failed'), 0) AS tried
         FROM media_files m JOIN libraries l ON l.id=m.library_id LEFT JOIN subtitles s ON s.media_id=m.id
         WHERE m.missing=0 AND m.probe_json IS NOT NULL AND m.probe_error IS NULL GROUP BY m.id
         ORDER BY COALESCE(m.series, m.title) COLLATE NOCASE, m.season, m.episode, m.id""", {"lang": language})
     for r in rows:
-        text, picture, done, new, busy, tried = (r.pop(k) for k in ("text", "picture", "done", "new", "busy", "tried"))
+        text, picture, done, new, active, busy, tried = (
+            r.pop(k) for k in ("text", "picture", "done", "new", "active", "busy", "tried"))
         r["group"] = "synced" if done else "unchecked" if text else "picture" if picture else "missing"
         if busy:
             r["state"] = "busy"
+        elif active:
+            r["state"] = "waiting"
         elif r["group"] == "unchecked":
             r["state"] = "ready" if new else "attention"
         else:

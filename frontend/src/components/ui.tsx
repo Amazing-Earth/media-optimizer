@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { api } from '../api'
 
 /** Fetch a value now and every `ms` milliseconds while mounted. */
 export function usePoll<T>(load: () => Promise<T>, ms = 3000, deps: unknown[] = []) {
@@ -92,6 +93,12 @@ export function Bar({ value, max, tone = 'accent' }: { value: number; max: numbe
 
 /** Busy, but there is nothing to count. Stands still for people who turned animations off. */
 export const Busy = () => <div role="progressbar" aria-label="Working" className="h-2 rounded bg-panel2 overflow-hidden"><div className="busy h-full w-1/4 rounded bg-accent" /></div>
+
+/** Whether an approved original moves to the recovery folder; false: it is deleted. Undefined until it is known. */
+export function useKeepOriginals(): boolean | undefined {
+  const { data } = usePoll(() => api.get<{ keep_originals?: boolean }>('/api/settings'), 0)
+  return data ? !!data.keep_originals : undefined
+}
 
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="text-muted text-sm py-10 text-center">{children}</div>

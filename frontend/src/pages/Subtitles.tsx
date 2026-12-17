@@ -11,7 +11,7 @@ const FILTERS: { status: string; label: string; count?: 'attention' | 'active' |
   { status: '', label: 'Overview', about: 'What your movies and episodes have now, taken from the library scans. Looking at this page changes nothing.' },
   { status: 'review_required,needs_review,failed', label: 'Needs attention', count: 'attention', about: 'Subtitles that wait for your decision: a corrected one to approve, or one that could not be matched to the speech.',
     empty: 'Nothing needs your attention. A subtitle shows up here when a check needs a decision from you.' },
-  { status: 'queued,syncing,applying', label: 'In progress', count: 'active', about: 'Subtitles being downloaded, or compared with the speech. One video at a time.',
+  { status: 'queued,syncing,applying', label: 'In progress', count: 'active', about: 'Subtitles being downloaded, or compared with the speech. One video at a time; the others wait for their turn.',
     empty: 'Nothing is running. To start, go to the Overview and choose Find subtitles or Check timing.' },
   { status: 'synced,in_sync,reported,rejected,not_found', label: 'Done', count: 'done', about: 'What was checked or added, with the result.',
     empty: 'Nothing is finished yet. Results appear here after you find or check subtitles from the Overview.' },
@@ -42,7 +42,7 @@ export default function Subtitles() {
         {FILTERS.map(f => (
           <button key={f.label} onClick={() => setFilter(f)} aria-pressed={filter === f}
             className={`px-3 h-8 rounded-md border text-sm ${filter === f ? 'border-accent bg-accent/15 text-accent' : 'border-line hover:bg-panel2'}`}>
-            {f.label}{f.count && counts ? ` ${counts.jobs[f.count]}` : ''}</button>))}
+            {f.label}{!f.count || !counts ? '' : f.count !== 'active' ? ` ${counts.jobs[f.count]}` : ` ${counts.jobs.active - counts.jobs.waiting}${counts.jobs.waiting ? ` · ${counts.jobs.waiting} waiting` : ''}`}</button>))}
       </div>
       <p className="text-sm text-muted mb-4">{filter.about}</p>
       <ErrorNote error={error ?? err} />

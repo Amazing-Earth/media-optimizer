@@ -11,7 +11,7 @@ const OPEN = 'open-setup'
 export const openSetup = () => window.dispatchEvent(new Event(OPEN))
 
 const PROTECTION = [
-  ['manual_approval', 'Ask me first', 'You look at each result and approve it. Nothing is replaced until then, and the original is kept in a recovery folder. Best to start with.'],
+  ['manual_approval', 'Ask me first', 'You look at each result and approve it. Nothing is replaced until then. Approving deletes the original, unless you choose to keep it in Settings. Best to start with.'],
   ['auto_recovery', 'Replace, but keep the original', 'The smaller file takes its place, and the original moves to a recovery folder. Space is freed when you empty that folder.'],
   ['separate_output', 'Keep both files', 'The new file is saved next to the original.'],
   ['auto_replace', 'Replace and delete the original', 'Saves space at once, but there is no way back. Each new file is checked first.'],

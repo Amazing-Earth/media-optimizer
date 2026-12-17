@@ -63,16 +63,19 @@ def test_each_video_is_in_one_group(app_env, rows):
     rows("Only forced", {"forced": 1})
     rows("Unchecked", {}, picture)
     rows("Failed check", {"status": "needs_review"})
-    rows("Being checked", {"status": "queued"})
+    rows("Being checked", {"status": "syncing"}, {"status": "queued"})
+    rows("In line", {"status": "queued"})
     rows("Synced", {"status": "in_sync"}, {"status": "found"})
     rows("Gone", missing=1)
     rows("Unreadable", probe_error="x")
-    assert _groups(client) == {"picture": (2, 2), "missing": (3, 3), "unchecked": (3, 1), "synced": (1, 1)}
+    assert _groups(client) == {"picture": (2, 2), "missing": (3, 3), "unchecked": (4, 1), "synced": (1, 1)}
     r = client.get(URL).json()
     assert r["group"] == "picture" and [i["title"] for i in r["items"]] == ["Picture", "Picture no tag"]
-    assert r["jobs"] == {"attention": 1, "active": 1, "done": 1} and r["bulk"] is None and r["total"] == 9
-    r = client.get(URL, params={"group": "unchecked", "limit": 2}).json()
-    assert [(i["title"], i["state"]) for i in r["items"]] == [("Being checked", "busy"), ("Failed check", "attention")]
+    assert r["jobs"] == {"attention": 1, "active": 3, "waiting": 2, "done": 1}
+    assert r["bulk"] is None and r["total"] == 10
+    r = client.get(URL, params={"group": "unchecked", "limit": 3}).json()
+    assert [(i["title"], i["state"]) for i in r["items"]] == [
+        ("Being checked", "busy"), ("Failed check", "attention"), ("In line", "waiting")]
 
 
 def test_language_setting(app_env, rows):
@@ -202,4 +205,4 @@ def test_sync_all_takes_only_this_language(app_env, rows):
         == {"eng", None}
     client.post("/api/subtitles/cancel")
     assert _groups(client)["unchecked"] == (1, 1)
-    assert client.get(URL).json()["jobs"] == {"attention": 0, "active": 0, "done": 1}
+    assert client.get(URL).json()["jobs"] == {"attention": 0, "active": 0, "waiting": 0, "done": 1}

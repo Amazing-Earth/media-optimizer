@@ -315,7 +315,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def put_setting(key: str, value: dict):
         allowed = {"cpu_workers", "gpu_workers", "processing_window", "decode_check", "subtitle_vad",
                    movein.NOTICE, "opensubtitles_max_candidates", "watch_rescan_minutes", "pause_while_streaming",
-                   "converted_suffix", "welcome_done", "subtitle_languages", "keep_dynamic_hdr"}
+                   "converted_suffix", "welcome_done", "subtitle_languages", "keep_dynamic_hdr",
+                   "keep_originals"}
         if key not in allowed:
             raise HTTPException(400, f"unknown setting; allowed: {sorted(allowed)}")
         new = value.get("value")
@@ -325,7 +326,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "processing_window needs a different start and end time, such as 23:00 and 07:00")
         if key == "decode_check" and new not in verify.DECODE_MODES:
             raise HTTPException(400, f"decode_check must be one of {list(verify.DECODE_MODES)}")
-        if key in ("pause_while_streaming", "welcome_done", "keep_dynamic_hdr") and type(new) is not bool:
+        switches = ("pause_while_streaming", "welcome_done", "keep_dynamic_hdr", "keep_originals")
+        if key in switches and type(new) is not bool:
             raise HTTPException(400, f"{key} must be true or false")
         if key == "converted_suffix" and (problem := converted.suffix_problem(new)):
             raise HTTPException(400, problem)
@@ -773,12 +775,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/jobs/{job_id}/approve")
-    def approve(job_id: int, keep_original: bool = True):
+    def approve(job_id: int, keep_original: bool | None = None):
+        """Puts the new file in place. The original is deleted, unless ``keep_original`` or the setting
+        ``keep_originals`` says that it moves to the recovery folder."""
         j = db.one("SELECT status FROM jobs WHERE id=?", (job_id,))
         if not j or j["status"] != "review_required":
             raise HTTPException(409, "job is not awaiting approval")
         try:
-            r = pool.finish_replacement(job_id, "auto_recovery" if keep_original else "auto_replace")
+            r = pool.finish_replacement(job_id, None if keep_original is None else
+                                        "auto_recovery" if keep_original else "auto_replace")
         except Exception as e:
             raise HTTPException(500, f"replacement failed; original kept: {e}") from e
         return r
@@ -808,6 +813,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jobs_now = db.one("SELECT "
                           "COALESCE(SUM(status IN ('review_required','needs_review','failed')), 0) AS attention, "
                           "COALESCE(SUM(status IN ('queued','syncing','applying')), 0) AS active, "
+                          "COALESCE(SUM(status='queued'), 0) AS waiting, "
                           "COALESCE(SUM(status IN ('synced','in_sync','reported','rejected','not_found')), 0) AS done "
                           "FROM subtitles")
         return {**suboverview.overview(db, _my_language(language), group, limit), "jobs": jobs_now,

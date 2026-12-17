@@ -4,6 +4,9 @@ import { mediaName, type ProbeSubtitleTrack, type Subtitle } from '../api'
 import { Button } from './ui'
 
 const FROM: Record<string, string> = { opensubtitles: 'OpenSubtitles', subsource: 'SubSource', plex: 'Plex' }
+/** When the original is deleted; null if it is kept. */
+export type Gone = 'converting' | 'approve' | null
+const WHEN = { converting: 'after converting', approve: 'when you approve the new file' }
 export type TrackMode = 'auto' | 'languages' | 'keep' | 'text'
 /** What the videos of one conversion have, from /api/queue/preview. */
 export type TrackInfo = { languages: string[]; limit: number; many: number; other: number; auto: number; removed: number; nothing_mine: number; mine: number[]; kept: number[]
@@ -51,7 +54,7 @@ const summary = (list: ProbeSubtitleTrack[], indexes: number[]) => [...new Set(i
 }).sort((x, y) => y.n - x.n || x.text.localeCompare(y.text))
 
 /** What the popup says before tracks are left out: what is lost, and what the new file does get. Null when all are kept. */
-export const removal = (list: ProbeSubtitleTrack[], keep: number[], added: Subtitle[], originalDeleted: boolean): ReactNode => {
+export const removal = (list: ProbeSubtitleTrack[], keep: number[], added: Subtitle[], originalDeleted: Gone): ReactNode => {
   const off = list.flatMap((_, i) => keep.includes(i) ? [] : [i])
   if (!off.length) return null
   const gets = [
@@ -65,13 +68,13 @@ export const removal = (list: ProbeSubtitleTrack[], keep: number[], added: Subti
       <ul className="mt-1.5 max-h-32 overflow-auto rounded-lg border border-good/40 bg-good/5 px-3 py-2 space-y-0.5">{gets.map(g => <li key={g.key}><span className="text-fg">{g.text}</span> · {g.from}</li>)}</ul></>
       : <p className="font-medium text-warn">The new file gets no subtitles at all.</p>}</section>
     {off.some(i => forced(list[i]) && keep.some(k => code(list[k]) === code(list[i]))) && <p className="text-warn">You keep a language but leave out one of its forced tracks. Those translate the scenes where people speak another language.</p>}
-    <p className={originalDeleted ? 'text-warn' : ''}>{originalDeleted ? 'The original is deleted after converting, so these tracks are gone for good.' : 'Your original keeps all its tracks.'}</p>
+    <p className={originalDeleted ? 'text-warn' : ''}>{originalDeleted ? `The original is deleted ${WHEN[originalDeleted]}, so these tracks are gone for good.` : 'Your original keeps all its tracks.'}</p>
   </div>
 }
 
 /** Which of the existing subtitle tracks the converted files keep, for several videos at once. */
 export default function SubtitleTracks({ mode, onMode, info, originalDeleted }: {
-  mode: TrackMode | ''; onMode: (m: TrackMode) => void; info: TrackInfo; originalDeleted: boolean
+  mode: TrackMode | ''; onMode: (m: TrackMode) => void; info: TrackInfo; originalDeleted: Gone
 }) {
   const my = languageNames(info.languages)
   const removes = info.removed > 0 ? ` Removes ${tracks(info.removed)}.` : ''
@@ -94,7 +97,7 @@ export default function SubtitleTracks({ mode, onMode, info, originalDeleted }: 
           <input type="radio" name="subtitle-tracks" className="mt-1" checked={mode === m} onChange={() => onMode(m)} />
           <span><span className="font-medium">{label}</span><span className="block text-xs text-muted">{help}{mode === m && removes}</span></span></label>)}
     </div>
-    <p className="mt-1.5 text-xs text-muted">{originalDeleted ? 'The original is deleted after converting, so removed tracks are gone for good.' : 'This is only about the new converted files. Your originals keep all their tracks.'}</p>
+    <p className="mt-1.5 text-xs text-muted">{originalDeleted ? `The original is deleted ${WHEN[originalDeleted]}, so removed tracks are gone for good.` : 'This is only about the new converted files. Your originals keep all their tracks.'}</p>
   </fieldset>
 }
 
@@ -104,7 +107,7 @@ const Kind = ({ picture }: { picture: boolean }) => <span title={picture ? 'Imag
 /** One list for one video: every subtitle it has, inside it or next to it. What is ticked goes into the new file. */
 export function SubtitlePicker({ info, list, files, keep, onKeep, onEmbed, canAdd, originalDeleted }: {
   info: TrackInfo; list: ProbeSubtitleTrack[]; files: Subtitle[]; keep: number[]; onKeep: (k: number[]) => void
-  onEmbed: (files: Subtitle[], on: boolean) => void; canAdd: boolean; originalDeleted: boolean
+  onEmbed: (files: Subtitle[], on: boolean) => void; canAdd: boolean; originalDeleted: Gone
 }) {
   const [others, setOthers] = useState(false)
   const fileCode = (f: Subtitle) => code({ language: f.language } as ProbeSubtitleTrack)
@@ -149,7 +152,7 @@ export function SubtitlePicker({ info, list, files, keep, onKeep, onEmbed, canAd
     </div>
     {total ? <p className="mt-2"><b className="font-medium">The new file gets {total} {some.length === 1 ? `${some[0].name} ` : ''}{total === 1 ? 'subtitle' : 'subtitles'}</b>{some.length > 1 && `: ${and(some.map(g => `${count(g)} ${g.name}`))}`}.</p>
       : <p role="alert" className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-warn">Nothing is ticked, so the new file gets no subtitles.</p>}
-    <p className="mt-1 text-xs text-muted">{originalDeleted ? 'The original is deleted after converting, so tracks you leave out are gone for good.' : 'Your original keeps all its subtitles.'}
+    <p className="mt-1 text-xs text-muted">{originalDeleted ? `The original is deleted ${WHEN[originalDeleted]}, so tracks you leave out are gone for good.` : 'Your original keeps all its subtitles.'}
       {files.length > 0 && (canAdd ? ' A file next to the movie also stays there.' : ' This quality makes files that nothing can be added to, so the file only stays next to the movie.')}</p>
   </fieldset>
 }

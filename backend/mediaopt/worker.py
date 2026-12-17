@@ -105,7 +105,8 @@ class WorkerPool:
     def startup_recovery(self) -> None:
         for a in self.replacer.recover_all():
             self.db.event("warning", "recovery", f"Interrupted replacement {a}")
-            if a.get("job_id"):
+            job = self.db.one("SELECT status FROM jobs WHERE id=?", (a.get("job_id"),))
+            if job and job["status"] != "completed":
                 status = "completed" if a["action"] == "rolled forward" else "review_required"
                 jobs.set_status(self.db, a["job_id"], status, f"recovered after restart: {a['action']}")
         n = jobs.recover_after_restart(self.db)
@@ -306,7 +307,7 @@ class WorkerPool:
         beside = lib["protection_mode"] in ("manual_approval", "separate_output")
         if beside and not replace.free_space_ok(os.path.dirname(src), st.st_size):
             raise NoSpace(f"waiting for free space in {os.path.dirname(src)}. Make room on that drive, for example by "
-                          "emptying the recovery folder, then press Resume processing")
+                          "approving finished conversions, then press Resume processing")
         out = tmp_root / f"job-{jid}{'.mp4' if prof.get('container') == 'av_mp4' else '.mkv'}"
         _remove(out)
 
@@ -501,7 +502,10 @@ class WorkerPool:
         job = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
         media = self.db.one("SELECT * FROM media_files WHERE id=?", (job["media_id"],))
         lib = self.db.one("SELECT * FROM libraries WHERE id=?", (media["library_id"],))
-        mode = mode or ("auto_recovery" if lib["protection_mode"] == "manual_approval" else lib["protection_mode"])
+        if not mode:
+            mode = lib["protection_mode"]
+            if mode == "manual_approval":
+                mode = "auto_recovery" if self.setting("keep_originals", False) else "auto_replace"
         if not job["output_path"] or not os.path.exists(job["output_path"]):
             raise RuntimeError("converted output is missing; re-run the job")
         if os.path.getsize(job["output_path"]) != job["output_size"]:
@@ -535,6 +539,10 @@ class WorkerPool:
             msg += " (original was hardlinked: space is freed once the other link, e.g. a seeding torrent, is removed)"
         if r.get("recovery_copy"):
             msg += f"; original kept at {r['recovery_copy']}"
+        elif r.get("not_deleted"):
+            msg += f"; the original is in use and is deleted at the next start of the app: {r['not_deleted']}"
+        elif mode == "auto_replace":
+            msg += "; original deleted"
         jobs.set_status(self.db, jid, "completed", msg + (f"\n{notes}" if notes else ""))
         self.db.event("info", "worker", f"Job {jid}: {msg}")
         try:

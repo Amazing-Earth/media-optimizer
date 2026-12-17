@@ -5,7 +5,7 @@ import { Button, Card, ErrorNote, usePoll } from './ui'
 
 type Values = {
   cpu_workers?: number; gpu_workers?: number; processing_window?: { start: string; end: string } | null
-  decode_check?: string; pause_while_streaming?: boolean; watch_rescan_minutes?: number; converted_suffix?: string; keep_dynamic_hdr?: boolean; hw_decoding?: DecodeSpeeds
+  decode_check?: string; pause_while_streaming?: boolean; watch_rescan_minutes?: number; converted_suffix?: string; keep_dynamic_hdr?: boolean; keep_originals?: boolean; hw_decoding?: DecodeSpeeds
 }
 
 export default function ProcessingCards() {
@@ -73,6 +73,12 @@ export default function ProcessingCards() {
       </fieldset>
       <p className="text-xs text-muted mt-3">Length, tracks, chapters and size are always checked.</p>
     </Card>
+
+    <div id="originals"><Card title="Originals" className="max-w-2xl text-sm mb-4">
+      <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={!!v.keep_originals} onChange={e => set('keep_originals', e.target.checked)} />
+        <span>Keep the original in a recovery folder when I approve<span className="block text-xs text-muted">Off: approving deletes the original for good and frees the space at once. On: it moves to the recovery folder, and the space is free when you empty that folder.</span></span></label>
+      <p className="mt-2 ml-5 text-xs text-muted">Nothing is deleted before you approve. Libraries set to replace by themselves follow their own setting on the Libraries page.</p>
+    </Card></div>
 
     <Card title="Dolby Vision and HDR10+" className="max-w-2xl text-sm mb-4">
       <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={v.keep_dynamic_hdr ?? true} onChange={e => set('keep_dynamic_hdr', e.target.checked)} />

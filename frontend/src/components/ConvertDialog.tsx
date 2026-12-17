@@ -6,8 +6,8 @@ import ConfirmDialog from './ConfirmDialog'
 import CustomSettings from './CustomSettings'
 import FindSubtitles from './FindSubtitles'
 import { type Draft, SCALE, toDraft } from './ProfileEditor'
-import SubtitleTracks, { languageNames, removal, SubtitlePicker, type TrackInfo, type TrackMode } from './SubtitleTracks'
-import { Button, usePoll } from './ui'
+import SubtitleTracks, { type Gone, languageNames, removal, SubtitlePicker, type TrackInfo, type TrackMode } from './SubtitleTracks'
+import { Button, useKeepOriginals, usePoll } from './ui'
 
 export type Wanted = { media_ids?: number[]; series?: string }
 export type Choices = { custom?: Draft; profile?: string; codec?: string; hardware?: string; check_subtitles?: boolean
@@ -19,7 +19,8 @@ type Preview = { ids: number[]; little_ids: number[]; blocked: { reason: string;
   little_size_bytes: number; little_est_size_bytes: number; dynamic_hdr: { kept: number; lost: { reason: string; count: number }[]; name: string | null; checked: boolean }; total: number; hdr: number; uhd_hdr: number; subtitles: Partial<Record<SubsKind, number>>; little_subtitles: Partial<Record<SubsKind, number>>; opensubtitles: boolean; tracks: TrackInfo; seconds: number | null; libraries: Lib[] }
 
 const ORIGINALS: Record<string, string> = {
-  manual_approval: 'Nothing is replaced until you approve the new file on the Review page. Then the original moves to a recovery folder.',
+  manual_approval: 'Nothing is replaced until you approve the new file on the Review page. Then the original is deleted.',
+  manual_keep: 'Nothing is replaced until you approve the new file on the Review page. Then the original moves to a recovery folder.',
   auto_recovery: 'The new file is checked and then takes the original\'s place. The original moves to a recovery folder.',
   auto_replace: 'The new file is checked and then replaces the original. The original is deleted, and there is no way back.',
   separate_output: 'Both files are kept.',
@@ -143,6 +144,8 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
   const kinds = SUBS.filter(([k]) => subs(k))
   const canAdd = libs.some(l => l.adds_subtitles)
   const modes = [...new Set(libs.map(l => l.protection_mode))]
+  const keepOriginals = useKeepOriginals()
+  const gone: Gone = modes.includes('auto_replace') ? 'converting' : modes.includes('manual_approval') && !keepOriginals ? 'approve' : null
   const own2 = new Set(libs.map(l => l.subtitle_tracks))
   const list = movie?.probe?.subtitles ?? []
   const mode: TrackMode | '' = (tracks !== 'auto' && tracks) || (data?.tracks.auto ? 'auto' : own2.size === 1 ? libs[0].subtitle_tracks : '')
@@ -150,7 +153,7 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
   const kept = keep ?? usual  // what the app would keep by itself, until something is ticked by hand
   const removed = only !== null ? list.length - kept.length : data?.tracks.removed ?? 0
   const beside = nextTo?.filter(s => s.kind === 'sidecar' && s.is_text && s.size_bytes !== null) ?? []
-  const loses = keep && usual.some(i => !keep.includes(i)) ? removal(list, kept, canAdd ? beside.filter(f => f.embed) : [], modes.includes('auto_replace')) : null
+  const loses = keep && usual.some(i => !keep.includes(i)) ? removal(list, kept, canAdd ? beside.filter(f => f.embed) : [], gone) : null
   const embed = (files: Subtitle[], on: boolean) => {
     Promise.all(files.filter(f => !!f.embed !== on).map(f => api.put(`/api/subtitles/${f.id}/embed`, { embed: on }))).then(refreshBeside).catch(e => setError((e as Error).message))
   }
@@ -195,9 +198,9 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
               {!!ids.length && <div className="border-t-2 border-line pt-4">
                 <h3 className="text-base font-semibold">Subtitles</h3>
                 {only !== null ? movie && <div className="mt-2" id="subtitle-choices">{list.length + beside.length > 0
-                  ? <SubtitlePicker info={data.tracks} list={list} files={beside} keep={kept} onKeep={setKeep} onEmbed={embed} canAdd={canAdd} originalDeleted={modes.includes('auto_replace')} />
+                  ? <SubtitlePicker info={data.tracks} list={list} files={beside} keep={kept} onKeep={setKeep} onEmbed={embed} canAdd={canAdd} originalDeleted={gone} />
                   : <p className="text-muted">This movie has no subtitles.</p>}</div>
-                  : <>{subs('none') < ids.length && <div className="mt-2" id="subtitle-choices"><SubtitleTracks mode={mode} info={data.tracks} onMode={setTracks} originalDeleted={modes.includes('auto_replace')} /></div>}
+                  : <>{subs('none') < ids.length && <div className="mt-2" id="subtitle-choices"><SubtitleTracks mode={mode} info={data.tracks} onMode={setTracks} originalDeleted={gone} /></div>}
                 <p className="mt-3">{kinds.map(([k, label]) => `${subs(k)} ${label}`).join(' · ')}</p></>}
                 {only !== null && subs('picture') + subs('none') > 0 && <p className="mt-2 flex flex-wrap items-center gap-2"><Button onClick={() => setFinding(true)}>Find text subtitles…</Button><span className="text-xs text-muted">Do this before you start.</span></p>}
                 {subs('picture') > 0 && <More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More>}
@@ -216,7 +219,7 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
                 const beside = m === 'manual_approval' || m === 'separate_output'
                 return <div key={m} className="border-t-2 border-line pt-4">
                   <h3 className="text-base font-semibold">What happens to your files{modes.length > 1 ? ` in ${l.map(x => x.name).join(', ')}` : ''}</h3>
-                  <p className="mt-1 text-muted">{ORIGINALS[m]}</p>
+                  <p className="mt-1 text-muted">{ORIGINALS[m === 'manual_approval' && keepOriginals ? 'manual_keep' : m]}</p>
                   {beside && ex && <More label="Where the new file goes">In the same folder as the original, for example:<span className="block mt-1 text-fg break-words [overflow-wrap:anywhere]">{ex.converted}</span></More>}</div>
               })}
             </>}

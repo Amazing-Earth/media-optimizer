@@ -64,6 +64,8 @@ def test_manual_approval_flow(app_env, library):
     assert Path(m["path"]).read_bytes() == original_bytes  # untouched until approved
     assert "PASS audio tracks kept" in job["log"] and "PASS chapters kept" in job["log"]
 
+    assert client.put("/api/settings/keep_originals", json={"value": "yes"}).status_code == 400
+    assert client.put("/api/settings/keep_originals", json={"value": True}).status_code == 200
     r = client.post(f"/api/jobs/{job['id']}/approve")
     assert r.status_code == 200, r.text
     final = Path(r.json()["final"])

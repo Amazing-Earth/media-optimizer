@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { api, bytes, type Library, mediaName, type Profile } from '../api'
 import { useQueueVideos } from '../components/QueueVideos'
 import { MEANING } from '../components/Status'
-import { Button, Empty, ErrorNote, Page, usePoll } from '../components/ui'
+import { Button, Empty, ErrorNote, Page, useKeepOriginals, usePoll } from '../components/ui'
 
 type Item = { id: number; title: string | null; year: number | null; series: string | null; season: number | null; episode: number | null
   path: string; size_bytes: number; est_size_bytes: number; video_codec: string | null; resolution: string | null; hdr: string | null; library: string }
@@ -36,6 +36,7 @@ function GroupBox({ label, state, onChange }: { label: string; state: 'all' | 's
 }
 
 export default function Batch() {
+  const keepOriginals = useKeepOriginals()
   const [profile, setProfile] = useState('')
   const [library, setLibrary] = useState('')
   const [by, setBy] = useState<By[]>(['codec', 'resolution', 'hdr'])
@@ -90,7 +91,7 @@ export default function Batch() {
       <div role="status">{msg && <p className="mb-3 text-sm">{msg} <Link to="/queue" className="text-accent underline">Open the queue</Link></p>}</div>
       {notice}
       {!!chosen.length && <p className="mb-3 text-sm">Chosen: <b>{chosen.length}</b> of {data?.items.length} · {bytes(sum(chosen, m => m.size_bytes))} → about {bytes(sum(chosen, m => m.est_size_bytes))} · <span className="text-good">saves about {bytes(sum(chosen, m => m.size_bytes - m.est_size_bytes))}</span></p>}
-      {data?.needs_approval && !!chosen.length && <p className="mb-3 text-xs text-muted">In libraries set to manual approval, finished videos are saved next to the originals and wait on the Review page. Space is freed once you approve them and empty the recovery folder. If the disk gets full, processing pauses.</p>}
+      {data?.needs_approval && !!chosen.length && <p className="mb-3 text-xs text-muted">In libraries set to manual approval, finished videos are saved next to the originals and wait on the Review page. {keepOriginals ? 'Space is freed once you approve them and empty the recovery folder.' : 'Approving one deletes its original and frees the space.'} If the disk gets full, processing pauses.</p>}
       {scanning && <p role="status" className="mb-3 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">Looking through your videos: {running.reduce((n, s) => n + s.found, 0)} so far. The list grows as they are found, so wait until this is done before converting everything.</p>}
       {data && !scanning && !data.items.length && <Empty>Nothing here needs converting. Add a library and scan it, or try another profile.</Empty>}
       <div className="space-y-2">

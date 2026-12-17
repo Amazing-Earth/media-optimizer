@@ -67,8 +67,8 @@ export type SubtitleGroup = 'picture' | 'missing' | 'unchecked' | 'synced'
 export type SubtitleOverview = {
   language: string; total: number; group: SubtitleGroup; groups: Record<SubtitleGroup, { count: number; ready: number }>
   items: { id: number; title: string | null; year: number | null; series: string | null; season: number | null; episode: number | null
-    path: string; kind: string; state: 'ready' | 'busy' | 'tried' | 'attention'; results?: string[] }[]
-  jobs: { attention: number; active: number; done: number }
+    path: string; kind: string; state: 'ready' | 'busy' | 'waiting' | 'tried' | 'attention'; results?: string[] }[]
+  jobs: { attention: number; active: number; waiting: number; done: number }
   bulk: { running: boolean; total: number; done: number; saved: number; stopped: string | null; left_out: string[] } | null
 }
 export type SubtitleSource = { id: string; name: string; enabled: boolean; ready: boolean; automatic: boolean }

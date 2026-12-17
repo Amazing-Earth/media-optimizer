@@ -282,6 +282,41 @@ def test_crash_recovery(tmp_path, step, expect_original):
     assert not os.path.exists(staged) and not os.path.exists(backup)
 
 
+def test_original_is_deleted_only_when_the_new_file_is_complete(tmp_path, monkeypatch):
+    from mediaopt import replace
+    lib, orig, out, st = _files(tmp_path)
+    real = os.replace
+
+    def cut_short(a, b):
+        real(a, b)
+        if str(b).endswith("Movie.mkv"):
+            open(b, "wb").write(b"NEW")
+    monkeypatch.setattr(replace.os, "replace", cut_short)
+    with pytest.raises(replace.ReplaceError, match="not complete"):
+        Replacer(tmp_path / "journal").replace(1, str(orig), str(out), "auto_replace", st.st_size, st.st_mtime_ns)
+    assert orig.read_bytes() == b"ORIGINAL" * 1000
+    assert sorted(p.name for p in lib.iterdir()) == ["Movie.mp4"]
+
+
+def test_original_in_use_is_deleted_at_the_next_start(tmp_path, monkeypatch):
+    from mediaopt import replace
+    lib, orig, out, st = _files(tmp_path)
+    rep, remove = Replacer(tmp_path / "journal"), os.remove
+
+    def in_use(path, *a, **k):
+        if str(path).endswith("mediaopt-original"):
+            raise PermissionError("in use")
+        remove(path, *a, **k)
+    monkeypatch.setattr(replace.time, "sleep", lambda s: None)
+    monkeypatch.setattr(replace.os, "remove", in_use)
+    r = rep.replace(7, str(orig), str(out), "auto_replace", st.st_size, st.st_mtime_ns)
+    assert os.path.exists(r["not_deleted"]) and (lib / "Movie.mkv").read_bytes() == b"NEW" * 100
+    assert "job_id" not in rep.recover_all()[0]  # still in use: nothing changes
+    monkeypatch.setattr(replace.os, "remove", remove)
+    assert rep.recover_all() == [{"job_id": 7, "action": "rolled forward"}]
+    assert sorted(p.name for p in lib.iterdir()) == ["Movie.mkv"] and not rep.recover_all()
+
+
 def test_ffprobe_version_is_read_once(monkeypatch, tmp_path):
     """Pages and the tray icon ask for the status every few seconds; that must not start a program each time."""
     from types import SimpleNamespace

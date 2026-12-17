@@ -6,7 +6,7 @@
 | 2026-12-15 | Licence: GPL-3.0 (allows reuse of GPL-3.0 code from Optimisarr, Compressarr, Unmanic) | Decided by the owner |
 | 2026-12-15 | Working name "Media Optimizer"; final name TBD (Optimizarr and Optimisarr are taken) | Open |
 | 2026-12-15 | Python/FastAPI/SQLite backend, React/TS/Tailwind frontend | Adopted for the scaffold |
-| 2026-12-15 | New installs default to Manual approval; approval keeps the original in a recovery folder | Adopted |
+| 2026-12-15 | New installs default to Manual approval; approval keeps the original in a recovery folder | The second part replaced on 2026-12-17 |
 | 2026-12-15 | Dolby Vision sources are flagged for review, never auto-converted | Replaced on 2026-12-16 |
 | 2026-12-15 | GPU encoders are only used automatically after a passing test encode on the machine | Adopted |
 | 2026-12-15 | New-file watching: watchdog notifications plus a regular rescan; both library switches off by default | Adopted |
@@ -21,6 +21,7 @@
 | 2026-12-16 | A popup with Cancel and Continue asks before subtitle tracks picked by hand are left out, instead of a tick box; each live graph has its own colour | Decided by the owner |
 | 2026-12-16 | Live graphs ("Idea B") on the Queue page, and on the Dashboard above Converting now | Decided by the owner |
 | 2026-12-16 | With more than 6 subtitle tracks, the Convert screen suggests keeping only the user's languages. A library keeps all tracks unless it is set otherwise | Adopted |
+| 2026-12-17 | Approving deletes the original. The recovery folder is a choice in Settings, off by default | Decided by the owner |
 | 2026-12-16 | OpenSubtitles: the app's own key is built into the setup, and people enter only their account | Adopted; key not registered yet |
 
 ## Windows package (2026-12-15)

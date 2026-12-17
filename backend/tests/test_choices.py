@@ -144,6 +144,9 @@ def test_waits_beside_the_original_without_becoming_media(app_env, library):
     r = client.post(f"/api/jobs/{job['id']}/approve")
     assert r.status_code == 200, r.text
     assert not out.exists() and src.stat().st_size == job["output_size"]
+    # The original is deleted, not kept, unless the setting says so.
+    assert r.json()["recovery_copy"] is None and not list(library.rglob(".mediaopt-recovery"))
+    assert "original deleted" in app.state.db.one("SELECT message FROM jobs WHERE id=?", (job["id"],))["message"]
     assert sorted(x.name for x in src.parent.iterdir() if "mediaopt-" in x.name) == []
 
 

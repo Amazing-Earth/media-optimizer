@@ -9,7 +9,8 @@ Never assumes cross-drive or network moves are atomic. The sequence is:
 3. ``swapped``  rename original -> hidden backup name (same folder, so this is a
                 rename, not a copy), then rename staged -> final name.
 4. ``finalised`` depending on the protection mode, move the backup to the
-                recovery folder (verified copy) or delete it.
+                recovery folder (verified copy) or delete it. It is deleted only
+                while the new file is in place with the size it should have.
 
 Each step is written to a JSON journal *before* it runs. On startup,
 ``recover_all`` rolls any unfinished journal back (before the swap) or
@@ -61,6 +62,7 @@ class Journal:
     source_mtime_ns: int
     step: str = "started"
     started: float = 0.0
+    output_size: int | None = None  # None: written by an older version
 
 
 # Told how far it is: the part done (0-1), the seconds left if known, and a short line of text.
@@ -178,6 +180,7 @@ class Replacer:
             staged=self.hidden(final, "staged"), backup=self.hidden(original, "original"),
             final=final, mode=mode, recovery_dir=recovery_dir,
             source_size=source_size, source_mtime_ns=source_mtime_ns, started=time.time(),
+            output_size=os.path.getsize(output),
         )
         if final != original and os.path.exists(final):
             raise ReplaceError(f"a different file already exists at {final}")
@@ -198,6 +201,8 @@ class Replacer:
             self._step(j, "swapping")
             os.replace(original, j.backup)
             os.replace(j.staged, final)
+            if os.path.getsize(final) != j.output_size:
+                raise ReplaceError(f"the new file is not complete at {final}")
             self._step(j, "swapped")
         except BaseException:
             self._rollback(j)
@@ -208,8 +213,10 @@ class Replacer:
     def _finalise(self, j: Journal, library_root: str | None = None, progress: Progress | None = None) -> dict:
         kept = None
         if os.path.exists(j.backup):
-            if j.mode == "auto_replace":
-                os.remove(j.backup)
+            complete = os.path.exists(j.final) and j.output_size in (None, os.path.getsize(j.final))
+            if j.mode == "auto_replace" and complete:
+                if not _delete(j.backup):  # the journal stays, so the next start tries again
+                    return {"final": j.final, "recovery_copy": None, "not_deleted": j.backup}
             else:
                 rdir = Path(j.recovery_dir or Path(j.original).parent / ".mediaopt-recovery")
                 if library_root and not j.recovery_dir:
@@ -236,6 +243,12 @@ class Replacer:
                 os.rename(j.staged, j.output)
         self._done(j)
 
+    def _finish_later(self, j: Journal, actions: list[dict]) -> None:
+        # Without a job id: the job was finished before, only its original was still in use.
+        left = self._finalise(j).get("not_deleted")
+        actions.append({"action": f"the old original cannot be deleted yet: {left}"} if left else
+                       {"job_id": j.job_id, "action": "rolled forward"})
+
     def recover_all(self) -> list[dict]:
         """Resolve journals left by a crash. Returns what was done for the event log."""
         actions = []
@@ -246,8 +259,7 @@ class Replacer:
                 actions.append({"journal": p.name, "action": "unreadable journal left in place"})
                 continue
             if j.step in ("swapped", "finalised"):
-                self._finalise(j)
-                actions.append({"job_id": j.job_id, "action": "rolled forward"})
+                self._finish_later(j, actions)
             elif j.step == "swapping":
                 # Crash between the two renames: if staged still exists the swap did not
                 # complete; restore the original.
@@ -256,12 +268,27 @@ class Replacer:
                     actions.append({"job_id": j.job_id, "action": "rolled back"})
                 else:
                     j.step = "swapped"
-                    self._finalise(j)
-                    actions.append({"job_id": j.job_id, "action": "rolled forward"})
+                    self._finish_later(j, actions)
             else:
                 self._rollback(j)
                 actions.append({"job_id": j.job_id, "action": "rolled back"})
         return actions
+
+
+def _delete(path: str, tries: int = 4) -> bool:
+    """Delete a file that may be read-only, or still open in a player or on a server."""
+    for n in range(tries):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.chmod(path, 0o666)
+            if n + 1 < tries:
+                time.sleep(0.5 * n)
+    return False
 
 
 def place_separate_output(original: str, output: str, ending: str = DEFAULT_SUFFIX,

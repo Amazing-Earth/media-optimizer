@@ -11,7 +11,7 @@ const GROUPS: { id: SubtitleGroup; label: (l: string) => string; about: (l: stri
   { id: 'unchecked', label: () => 'Timing not checked', about: () => 'Text subtitles that were not compared with the speech yet, or did not pass.', empty: () => 'Every text subtitle was checked.' },
   { id: 'synced', label: () => 'Checked', about: () => 'Text subtitles that match the speech, or that you decided to leave as they are.', empty: () => 'Nothing was checked yet. Start with Timing not checked.' },
 ]
-const STATE = { ready: null, busy: ['queued', 'In progress'], tried: ['not_found', 'Searched before'], attention: ['needs_review', 'Needs attention'] } as const
+const STATE = { ready: null, busy: ['syncing', 'In progress'], waiting: ['not_found', 'Waiting'], tried: ['not_found', 'Searched before'], attention: ['needs_review', 'Needs attention'] } as const
 const PAGE = 100
 const videos = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'video' : 'videos'}`
 
@@ -66,14 +66,14 @@ export default function SubtitleOverview({ onFind, refreshKey }: { onFind: (id: 
       </div>
       {!data.items.length ? <Empty>{shown.empty(language)}</Empty> : <ul className="divide-y divide-line">
         {data.items.map(m => {
-          const s = STATE[m.state]
+          const s = STATE[m.state], busy = m.state === 'busy' || m.state === 'waiting'
           return <li key={m.id} className="flex items-center gap-3 px-3 py-2">
             <span className="flex-1 min-w-0 truncate text-sm" title={m.path}>{mediaName(m)}{m.year && !m.series ? <span className="text-muted"> ({m.year})</span> : null}
               {m.results?.map(r => <span key={r} className="block truncate text-xs text-muted" title={r}>{r}</span>)}</span>
             {s && <Badge status={s[0]} label={s[1]} />}
             {shown.id === 'unchecked'
-              ? <Button disabled={m.state === 'busy'} title="Compare the subtitles with the speech" onClick={() => act(api.post('/api/subtitles/sync', { media_ids: [m.id], language: data.language }))}><Captions size={14} /> Check timing</Button>
-              : <Button disabled={m.state === 'busy'} title="Look for a text subtitle online" onClick={() => onFind(m.id)}><Search size={14} /> Find subtitles</Button>}
+              ? <Button disabled={busy} title="Compare the subtitles with the speech" onClick={() => act(api.post('/api/subtitles/sync', { media_ids: [m.id], language: data.language }))}><Captions size={14} /> Check timing</Button>
+              : <Button disabled={busy} title="Look for a text subtitle online" onClick={() => onFind(m.id)}><Search size={14} /> Find subtitles</Button>}
           </li>
         })}
       </ul>}

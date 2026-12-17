@@ -4,7 +4,7 @@ import { api, bytes, type Job, mediaName, type SystemStatus } from '../api'
 import JobSteps, { JobTimes } from '../components/JobSteps'
 import LiveStats from '../components/LiveStats'
 import { MEANING } from '../components/Status'
-import { Badge, Button, Empty, ErrorNote, Page, usePoll } from '../components/ui'
+import { Badge, Button, Empty, ErrorNote, Page, useKeepOriginals, usePoll } from '../components/ui'
 
 function FilePath({ job, file, label, canOpen, onError }: { job: Job; file: 'original' | 'converted'; label: string; canOpen: boolean; onError: (m: string | null) => void }) {
   const [copied, setCopied] = useState(false)
@@ -35,6 +35,7 @@ export function JobList({ url, mode, jobsData }: { url: string; mode: 'queue' | 
   const refresh = jobsData ? jobsData.refresh : polled.refresh
   const [err, setErr] = useState<string | null>(null)
   const { data: sys } = usePoll(() => mode === 'review' ? api.get<SystemStatus>('/api/system/status') : Promise.resolve(null), 0)
+  const keepOriginals = useKeepOriginals()
   const act = (p: Promise<unknown>) => p.then(refresh).catch(e => setErr(String(e.message)))
   const text = (j: Job) => mode === 'review' ? (j.message ?? '').split('\n').slice(1).join('\n') : j.message  // the first line only repeats the sizes
   const CHECK = 'Subtitle check: '
@@ -71,7 +72,7 @@ export function JobList({ url, mode, jobsData }: { url: string; mode: 'queue' | 
               {mode === 'queue' && j.status === 'queued' && i > 0 &&
                 <Button title="Move to top" onClick={() => act(api.post(`/api/jobs/${j.id}/move`, { before_job_id: data.find(x => x.status === 'queued')?.id }))}><ArrowUpToLine size={14} /></Button>}
               {mode === 'review' && <>
-                <Button kind="primary" title="Replace original; keep it in the recovery folder" onClick={() => act(api.post(`/api/jobs/${j.id}/approve?keep_original=true`))}><Check size={14} /> Approve</Button>
+                <Button kind="primary" disabled={keepOriginals === undefined} title={keepOriginals ? 'Put the new file in place; the original moves to the recovery folder' : 'Put the new file in place and delete the original for good'} onClick={() => act(api.post(`/api/jobs/${j.id}/approve?keep_original=${keepOriginals}`))}><Check size={14} /> {keepOriginals === false ? 'Approve, delete original' : 'Approve'}</Button>
                 <Button title="Discard the converted file and keep the original" onClick={() => act(api.post(`/api/jobs/${j.id}/reject`))}><X size={14} /> Reject</Button></>}
               {mode === 'queue' && j.status !== 'replacing' &&
                 <Button kind="danger" title="Cancel" onClick={() => act(api.post(`/api/jobs/${j.id}/cancel`))}><Ban size={14} /></Button>}
