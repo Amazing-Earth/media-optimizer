@@ -1,0 +1,40 @@
+[project]
+name = "mediaopt"
+version = "0.1.6.dev0"
+description = "Self-hosted media library optimiser using HandBrakeCLI, FFprobe and FFmpeg (working name)"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "ffsubsync>=0.5.1,<0.6",  # its output is parsed, so stay on a tested series
+    "pysubs2>=1.8",
+    "httpx>=0.27",
+    "keyring>=25,<26",
+    "watchdog>=6,<7",
+    "pywin32>=311; sys_platform == 'win32'",  # Windows service
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+mediaopt = "mediaopt.__main__:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["mediaopt*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["engines: needs real HandBrakeCLI/ffmpeg/ffprobe installed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" width="880" height="220" role="img" aria-label="Media Optimizer: a smaller movie library, with Dolby Vision and HDR10+ kept">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#070b14"/><stop offset="55%" stop-color="#0f172a"/><stop offset="100%" stop-color="#18102c"/></linearGradient>
+    <linearGradient id="line" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#22d3ee"/><stop offset="55%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#ec4899"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="878" height="218" rx="12" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+  <g stroke="#22d3ee" stroke-opacity="0.08" stroke-width="1"><path d="M0 44H880M0 88H880M0 132H880M0 176H880M110 0V220M220 0V220M330 0V220M440 0V220M550 0V220M660 0V220M770 0V220"/></g>
+  <rect x="44" y="176" width="540" height="2.5" rx="1.25" fill="url(#line)" opacity="0.85"/>
+  <g transform="translate(740,116)" fill="none" stroke-linecap="round">
+    <path d="M-58 34A67 67 0 1 1 58 34" stroke="#8b5cf6" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <path d="M-43 25A50 50 0 1 1 43 25" stroke="#cbd5e1" stroke-opacity="0.25" stroke-width="9"/>
+    <path d="M-43 25A50 50 0 0 1 18 -46.6" stroke="url(#line)" stroke-width="9"/>
+    <path d="M0 0L15 -28" stroke="#22d3ee" stroke-width="4"/><circle r="5" fill="#22d3ee"/>
+  </g>
+  <circle cx="52" cy="54" r="4.5" fill="#22d3ee"/>
+  <text x="66" y="58" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#22d3ee" letter-spacing="2.2" font-weight="600">SCAN // CONVERT // VERIFY // APPROVE</text>
+  <text x="44" y="116" font-size="42" font-weight="800" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" fill="#f8fafc" letter-spacing="1.5">MEDIA OPTIMIZER</text>
+  <text x="44" y="152" font-size="15" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" fill="#cbd5e1">A smaller movie and TV library, with Dolby Vision and HDR10+ kept</text>
+</svg>

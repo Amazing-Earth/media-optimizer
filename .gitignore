@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+# frontend/dist is committed so the app runs without Node.js
+*.log
+*.key
+.env
+/build/
+*.exe
+*.db
+*.db-wal
+*.db-shm
+*.pem
+credentials*.json
+.env.*

@@ -1,0 +1,12 @@
+# Security
+
+* Listens on 127.0.0.1 only. A non-local bind is refused unless `MEDIAOPT_ALLOW_REMOTE=1` is set, because authentication is not built yet.
+* Only folders added as libraries are read. Paths are resolved and checked against the library root, so symlinks and junctions cannot lead outside it. Overlapping libraries are refused.
+* External programs are run with argument lists (no shell), so file names cannot inject commands.
+* No telemetry. The only internet services are OpenSubtitles.com and SubSource.net, and only after an account or key is entered. SubSource receives the key, the title and year, or the IMDb number, and the language. Searching through Plex uses the user's own Plex server, which then asks OpenSubtitles itself. OpenSubtitles receives the sign-in, a hash of the video file, and the title, year or episode numbers searched for. The app's key and login are never sent to another host, and only links on opensubtitles.com are followed.
+* Radarr, Sonarr, Plex and Jellyfin are contacted only at the address the user entered. Redirects are not followed, and a saved key is never sent to a changed address. Over plain `http://` the key crosses the local network unencrypted.
+* Webhook messages need a generated password, can only name files inside a library, and cannot change settings.
+* Passwords and keys are kept in the system credential store (Windows Credential Manager), never in the database, logs or API responses, and refused input is not repeated in error messages. This covers the OpenSubtitles username and password, the SubSource key, the Plex, Jellyfin, Radarr and Sonarr keys, and the webhook passwords. The store belongs to one Windows account: what the background service saved is not visible to the signed-in user, or the other way round. A new webhook password is shown once, when it is made.
+* The OpenSubtitles key of the app itself can be built into the setup from a file that git ignores (see OPENSUBTITLES.md).
+* Media is only modified by the replacement step, which is journaled and verified; deleting a library in the app never deletes files.
+* Report security issues privately to the maintainer (contact TBD before public release).

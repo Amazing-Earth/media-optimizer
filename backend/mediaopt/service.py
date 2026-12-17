@@ -1,0 +1,196 @@
+"""Run as a Windows service, and install or remove that service.
+
+``MediaOptimizer.exe service install|remove|start|stop`` (as administrator) is used by the
+installer. Windows itself starts the service with ``service run``. ``MediaOptimizer.exe mode
+service|signin`` (as administrator) is used by the installer and the tray icon to change how the
+app runs; both ways share one data folder.
+
+The service runs as its own account, ``NT SERVICE\\MediaOptimizer``, which has no more rights
+than a normal user. Upgrades keep whatever account was chosen later in services.msc.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import pywintypes
+import servicemanager
+import win32api
+import win32service
+import win32serviceutil
+import win32ts
+import winerror
+
+from .config import Settings
+from .logfile import log_to_file
+
+NAME = "MediaOptimizer"
+DISPLAY = "Media Optimizer"
+DESCRIPTION = "Shrinks a media library with HandBrake. Open http://127.0.0.1:7979 to use it."
+ACCOUNT = f"NT SERVICE\\{NAME}"
+STOP_SECONDS = 60
+_ACCESS = win32service.SERVICE_ALL_ACCESS
+
+
+class Service(win32serviceutil.ServiceFramework):
+    _svc_name_ = NAME
+    _svc_display_name_ = DISPLAY
+
+    def __init__(self, args):
+        super().__init__(args)
+        self._server = None
+        self._stopping = threading.Event()
+
+    def SvcStop(self):
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=STOP_SECONDS * 1000)
+        self._stopping.set()
+        if self._server:
+            self._server.should_exit = True
+
+    SvcShutdown = SvcStop
+
+    def SvcDoRun(self):
+        from .__main__ import make_server
+        try:
+            os.environ["MEDIAOPT_SERVICE"] = "1"
+            settings = Settings()
+            settings.ensure_dirs()
+            log_to_file(settings.logs_dir / "service.log")
+            self._server = make_server(settings)
+            if self._stopping.is_set():
+                return
+            self._server.run()
+            if not self._stopping.is_set():
+                raise RuntimeError("the web server stopped unexpectedly")
+        except (Exception, SystemExit) as e:  # uvicorn exits when the port is taken
+            reason = f"{type(e).__name__}: {e}"
+            print(f"The service stopped: {reason}")
+            servicemanager.LogErrorMsg(f"{DISPLAY} stopped: {reason}. See service.log in the data folder.")
+            os._exit(1)  # ending without a "stopped" report makes Windows apply the restart setting
+
+
+def _wait(handle, wanted: int, seconds: int) -> None:
+    end = time.monotonic() + seconds
+    while win32service.QueryServiceStatus(handle)[1] != wanted:
+        if time.monotonic() > end:
+            raise RuntimeError("the service did not change state in time")
+        time.sleep(0.5)
+
+
+def _open(scm):
+    try:
+        return win32service.OpenService(scm, NAME, _ACCESS)
+    except pywintypes.error as e:
+        if e.winerror == winerror.ERROR_SERVICE_DOES_NOT_EXIST:
+            return None
+        raise
+
+
+def _service_sid() -> str:
+    """Windows derives it from the name, so it is known before the service exists."""
+    parts = struct.unpack("<5I", hashlib.sha1(NAME.upper().encode("utf-16-le")).digest())
+    return "S-1-5-80-" + "-".join(map(str, parts))
+
+
+def _people() -> set[str]:
+    """Who is installing. The administrator who said yes can be someone else than the person signed in."""
+    here = win32ts.WTS_CURRENT_SERVER_HANDLE
+    session = win32ts.ProcessIdToSessionId(os.getpid())
+    name, domain = (win32ts.WTSQuerySessionInformation(here, session, x)
+                    for x in (win32ts.WTSUserName, win32ts.WTSDomainName))
+    return {win32api.GetUserNameEx(win32api.NameSamCompatible), *([f"{domain}\\{name}"] if name else [])}
+
+
+def _protect_data_folder() -> None:
+    """Everyone may read; only administrators, the service and the installing user may change files."""
+    settings = Settings()
+    settings.ensure_dirs()
+    subprocess.run(["icacls", str(settings.data_dir), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F",
+                    "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", f"*{_service_sid()}:(OI)(CI)M",
+                    *(f"{user}:(OI)(CI)M" for user in sorted(_people()))],
+                   check=True, capture_output=True, creationflags=0x08000000)
+
+
+def _install(scm, handle) -> None:
+    command = f'"{sys.executable}" service run'
+    auto = win32service.SERVICE_AUTO_START
+    if handle:
+        win32service.ChangeServiceConfig(handle, win32service.SERVICE_NO_CHANGE, auto, win32service.SERVICE_NO_CHANGE,
+                                         command, None, False, None, None, None, DISPLAY)
+    else:
+        handle = win32service.CreateService(scm, NAME, DISPLAY, _ACCESS, win32service.SERVICE_WIN32_OWN_PROCESS,
+                                            auto, win32service.SERVICE_ERROR_NORMAL, command, None, False, None,
+                                            ACCOUNT, None)
+    win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_DESCRIPTION, DESCRIPTION)
+    win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, True)
+    win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_FAILURE_ACTIONS, {
+        "ResetPeriod": 86400, "RebootMsg": "", "Command": "",
+        "Actions": [(win32service.SC_ACTION_RESTART, 60_000)] * 3})
+    _protect_data_folder()
+
+
+def _stop(handle) -> None:
+    if win32service.QueryServiceStatus(handle)[1] == win32service.SERVICE_STOPPED:
+        return
+    try:
+        win32service.ControlService(handle, win32service.SERVICE_CONTROL_STOP)
+    except pywintypes.error as e:
+        if e.winerror != winerror.ERROR_SERVICE_NOT_ACTIVE:
+            raise
+    _wait(handle, win32service.SERVICE_STOPPED, STOP_SECONDS)
+
+
+def _run() -> None:
+    servicemanager.Initialize(NAME, sys.executable)
+    servicemanager.PrepareToHostSingle(Service)
+    servicemanager.StartServiceCtrlDispatcher()
+
+
+def change_mode(mode: str) -> None:
+    """``signin``: without the service. ``service``: with it, and started."""
+    if mode not in ("service", "signin"):
+        sys.exit("usage: MediaOptimizer mode service|signin")
+    if mode == "service":
+        command("install")
+        command("start")
+    else:
+        command("remove")
+        try:
+            _protect_data_folder()
+        except (OSError, pywintypes.error, subprocess.CalledProcessError) as e:
+            sys.exit(f"could not prepare the data folder: {e}")
+
+
+def command(action: str) -> None:
+    if action == "run":
+        return _run()
+    if action not in ("install", "remove", "start", "stop"):
+        sys.exit("usage: MediaOptimizer service install|remove|start|stop")
+    if action == "install" and not getattr(sys, "frozen", False):
+        sys.exit("Only the installed program can be a service.")
+    os.environ["MEDIAOPT_SERVICE"] = "1"
+    try:
+        scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ALL_ACCESS)
+        handle = _open(scm)
+        if action == "install":
+            _install(scm, handle)
+        elif handle is None:
+            print("The service is not installed.")
+            if action == "start":
+                sys.exit(1)
+        elif action == "start":
+            if win32service.QueryServiceStatus(handle)[1] != win32service.SERVICE_RUNNING:
+                win32service.StartService(handle, None)
+                _wait(handle, win32service.SERVICE_RUNNING, STOP_SECONDS)
+        else:
+            _stop(handle)
+            if action == "remove":
+                win32service.DeleteService(handle)
+    except (pywintypes.error, RuntimeError, subprocess.CalledProcessError) as e:
+        sys.exit(f"service {action} failed: {getattr(e, 'strerror', None) or e}")

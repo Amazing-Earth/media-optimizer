@@ -1,0 +1,452 @@
+"""The icon next to the clock, and running as the person who is signed in.
+
+``MediaOptimizerTray.exe`` starts the app in a hidden process of its own and ends it again. The two hold a pipe
+between them, so the app also stops, in good order, if this program disappears. If the background service runs
+instead, the icon only opens and pauses that.
+
+    (nothing)   start if needed, and open the browser. This is the Start menu entry
+    --quiet     the same without the browser, for signing in to Windows
+    --quit      close a running icon and the app with it, and wait until both have ended
+    --startup   start with Windows from now on; --forget: no more
+    --bring-in  only move the data of a copy started by hand, for the background service (see movein.py)
+
+Everything here is for Windows. ``Runner`` has no window, so it can be tested.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import winreg
+from pathlib import Path
+
+import pywintypes
+import win32api
+import win32con
+import win32event
+import win32gui
+import winerror
+from win32com.shell import shell, shellcon
+
+from .config import Settings
+
+TITLE = "Media Optimizer"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # Task Manager's switch
+STOP_SECONDS = 60
+_ICON_EVENT, _REFRESH = win32con.WM_USER + 20, win32con.WM_USER + 21
+_MESSAGE_CLICKED = win32con.WM_USER + 5
+_OPEN, _PAUSE, _STARTUP, _MODE, _QUIT = 1, 2, 3, 4, 5
+
+
+# ---- starting with Windows ---------------------------------------------------
+def starts_with_windows() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, TITLE)
+    except OSError:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as k:
+            return winreg.QueryValueEx(k, TITLE)[0][0] % 2 == 0  # odd: switched off in Task Manager
+    except (OSError, IndexError, TypeError):
+        return True
+
+
+def start_with_windows(on: bool) -> None:
+    for key, value in ((APPROVED_KEY, None), (RUN_KEY, f'"{sys.executable}" --quiet' if on else None)):
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+                if value:
+                    winreg.SetValueEx(k, TITLE, 0, winreg.REG_SZ, value)
+                else:
+                    winreg.DeleteValue(k, TITLE)
+        except FileNotFoundError:
+            pass
+
+
+# ---- the app -----------------------------------------------------------------
+class Runner:
+    """Starts, watches and ends the app."""
+
+    def __init__(self, settings: Settings, command: list[str] | None = None):
+        self.url = f"http://127.0.0.1:{settings.port}"
+        self.command = command or [str(Path(sys.executable).with_name("MediaOptimizer.exe")), "run"]
+        self.process: subprocess.Popen | None = None
+        self._restarts: list[float] = []
+
+    def status(self) -> dict | None:
+        """What the app says about itself, or None if it does not answer."""
+        try:
+            with urllib.request.urlopen(f"{self.url}/api/system/status", timeout=10) as r:
+                s = json.load(r)
+            return s if isinstance(s, dict) and "workers_running" in s else None
+        except (OSError, ValueError):
+            return None
+
+    def pause(self, on: bool) -> None:
+        request = urllib.request.Request(f"{self.url}/api/system/pause?paused={str(on).lower()}", method="POST")
+        urllib.request.urlopen(request, timeout=10).close()
+
+    def start(self) -> None:
+        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, creationflags=0x08000000)  # no window
+
+    def wait_until_ready(self, seconds: float = 60) -> dict | None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if s := self.status():
+                return s
+            if self.process and self.process.poll() is not None:
+                return None
+            time.sleep(0.3)
+        return None
+
+    def restart_if_ended(self) -> bool:
+        """False when it keeps ending, so that it is not started for ever."""
+        if not self.process or self.process.poll() is None:
+            return True
+        now = time.monotonic()
+        self._restarts = [t for t in self._restarts if now - t < 600]
+        if len(self._restarts) >= 3:
+            return False
+        self._restarts.append(now)
+        self.start()
+        return True
+
+    def stop(self, seconds: float = STOP_SECONDS) -> None:
+        p, self.process = self.process, None
+        if not p:
+            return
+        try:
+            p.stdin.close()  # the app ends when the pipe closes
+        except OSError:
+            pass
+        try:
+            p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+def summary(status: dict | None) -> str:
+    if not status:
+        return "not answering"
+    if status.get("paused"):
+        return "paused"
+    queue = status.get("counts", {}).get("queue", 0)
+    if status.get("held"):
+        return "waiting"
+    return f"{queue} video{'' if queue == 1 else 's'} in the queue" if queue else "nothing to convert"
+
+
+# ---- the icon ----------------------------------------------------------------
+def _ask(text: str, icon: int = win32con.MB_ICONQUESTION, owner: int = 0) -> bool:
+    flags = win32con.MB_YESNO | icon | win32con.MB_SETFOREGROUND
+    return win32gui.MessageBox(owner, text, TITLE, flags) == win32con.IDYES
+
+
+def _tell(text: str, icon: int = win32con.MB_ICONINFORMATION, owner: int = 0) -> None:
+    win32gui.MessageBox(owner, text, TITLE, win32con.MB_OK | icon | win32con.MB_SETFOREGROUND)
+
+
+def _as_administrator(arguments: str) -> bool:
+    """Run the installed program once with administrator rights. Windows asks the user first."""
+    try:
+        started = shell.ShellExecuteEx(
+            fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", nShow=win32con.SW_HIDE,
+            lpFile=str(Path(sys.executable).with_name("MediaOptimizer.exe")), lpParameters=arguments)
+    except pywintypes.error:
+        return False  # "No" in the Windows question
+    win32event.WaitForSingleObject(started["hProcess"], win32event.INFINITE)
+    from win32process import GetExitCodeProcess
+    return GetExitCodeProcess(started["hProcess"]) == 0
+
+
+class Tray:
+    def __init__(self, settings: Settings, runner: Runner, window_class: str):
+        self.settings, self.runner = settings, runner
+        self.last: dict | None = None
+        self.busy = False
+        self._stop = threading.Event()
+        self._taskbar = win32gui.RegisterWindowMessage("TaskbarCreated")  # Explorer started again
+        wc = win32gui.WNDCLASS()
+        wc.lpszClassName, wc.hInstance = window_class, win32api.GetModuleHandle(None)
+        wc.lpfnWndProc = {
+            win32con.WM_DESTROY: self._destroyed, win32con.WM_CLOSE: self._closed, win32con.WM_COMMAND: self._command,
+            win32con.WM_QUERYENDSESSION: lambda *_: 1, win32con.WM_ENDSESSION: self._signed_out,
+            _ICON_EVENT: self._clicked, _REFRESH: self._refresh, self._taskbar: self._show}
+        win32gui.RegisterClass(wc)
+        self.window = win32gui.CreateWindow(window_class, TITLE, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
+        self._image = self._load_image()
+        self._shown = False
+        self._show()
+
+    # ---- showing ---------------------------------------------------------
+    @staticmethod
+    def _load_image() -> int:
+        try:
+            large, small = win32gui.ExtractIconEx(sys.executable, 0)
+            for extra in [*large, *small[1:]]:
+                win32gui.DestroyIcon(extra)
+            if small:
+                return small[0]
+        except pywintypes.error:
+            pass
+        return win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
+
+    def _tip(self) -> str:
+        return f"{TITLE}: {'starting' if self.busy else summary(self.last)}"[:127]
+
+    def _show(self, *_):
+        data = (self.window, 0, win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP, _ICON_EVENT, self._image,
+                self._tip())
+        for _ in range(20):  # right after signing in, the taskbar may not be there yet
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, data)
+                self._shown = True
+                return 0
+            except pywintypes.error:
+                time.sleep(0.5)
+        return 0
+
+    def _refresh(self, *_):
+        if self._shown:
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, (self.window, 0, win32gui.NIF_TIP, 0, 0, self._tip()))
+            except pywintypes.error:
+                pass
+        return 0
+
+    def balloon(self, text: str) -> None:
+        try:
+            win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, (self.window, 0, win32gui.NIF_INFO, 0, 0, "", text, 10000,
+                                                            TITLE, win32gui.NIIF_INFO))
+        except pywintypes.error:
+            pass
+
+    def watch(self) -> None:
+        """Keep the text of the icon current, and start the app again if it ended by itself."""
+        while not self._stop.wait(5):
+            if self.busy:
+                continue
+            if not self.runner.restart_if_ended():
+                self.balloon("The app stopped and does not start again. Details are in "
+                             f"{self.settings.logs_dir / 'app.log'}")
+                return
+            self.last = self.runner.status()
+            win32gui.PostMessage(self.window, _REFRESH, 0, 0)
+
+    # ---- using -----------------------------------------------------------
+    @property
+    def is_service(self) -> bool:
+        return bool(self.last and self.last.get("service"))
+
+    def open(self) -> None:
+        os.startfile(self.runner.url)
+
+    def _clicked(self, _window, _message, _w, event):
+        if event in (win32con.WM_LBUTTONUP, _MESSAGE_CLICKED):
+            self.open()
+        elif event == win32con.WM_RBUTTONUP:
+            self._menu()
+        return 0
+
+    def _menu(self) -> None:
+        self.last = self.runner.status()
+        paused = bool(self.last and self.last.get("paused"))
+        menu = win32gui.CreatePopupMenu()
+
+        def add(number: int, text: str, flags: int = 0) -> None:
+            win32gui.AppendMenu(menu, win32con.MF_STRING | flags, number, text)
+        off = 0 if self.last and not self.busy else win32con.MF_GRAYED
+        add(_OPEN, "Open Media Optimizer")
+        win32gui.SetMenuDefaultItem(menu, _OPEN, 0)
+        add(_PAUSE, "Resume conversions" if paused else "Pause conversions", off)
+        win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+        if self.is_service:
+            add(_MODE, "Run only when I sign in…", off)
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+            add(_QUIT, "Close this icon")
+        else:
+            add(_STARTUP, "Start with Windows", win32con.MF_CHECKED if starts_with_windows() else 0)
+            add(_MODE, "Run as a background service…", off)
+            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
+            add(_QUIT, "Quit")
+        win32gui.SetForegroundWindow(self.window)  # otherwise the menu stays open after a click elsewhere
+        x, y = win32gui.GetCursorPos()
+        win32gui.TrackPopupMenu(menu, win32con.TPM_RIGHTBUTTON, x, y, 0, self.window, None)
+        win32gui.PostMessage(self.window, win32con.WM_NULL, 0, 0)
+        win32gui.DestroyMenu(menu)
+
+    def _command(self, _window, _message, w, _l):
+        action = {_OPEN: self.open, _PAUSE: self._toggle_pause, _MODE: self._change_mode, _QUIT: self._ask_quit,
+                  _STARTUP: lambda: start_with_windows(not starts_with_windows())}.get(win32api.LOWORD(w))
+        if action:
+            try:
+                action()
+            except (OSError, pywintypes.error) as e:
+                _tell(f"That did not work: {e}", win32con.MB_ICONWARNING)
+        return 0
+
+    def _toggle_pause(self) -> None:
+        on = not (self.last or {}).get("paused")
+        self.runner.pause(on)
+        self.last = self.runner.status()
+        self._refresh()
+
+    def _converting(self) -> bool:
+        try:
+            with urllib.request.urlopen(f"{self.runner.url}/api/queue?status=preparing,converting,verifying,replacing",
+                                        timeout=10) as r:
+                return bool(json.load(r))
+        except (OSError, ValueError):
+            return False
+
+    def _ask_quit(self) -> None:
+        if not self.is_service and self._converting() and not _ask(
+                "A video is being converted. If you quit now, it starts again from the beginning the next time.\n\n"
+                "Quit anyway?"):
+            return
+        win32gui.PostMessage(self.window, win32con.WM_CLOSE, 0, 0)
+
+    def _change_mode(self) -> None:
+        to_service = not self.is_service
+        text = ("Run Media Optimizer as a background service?\n\n"
+                "It then also runs when nobody is signed in. It uses its own Windows account, which cannot open "
+                "folders on another computer until you give it access. The steps are in docs\\INSTALL.md. Passwords "
+                "and keys have to be entered again in Settings."
+                if to_service else
+                "Run Media Optimizer only while you are signed in?\n\n"
+                "It then runs as you and can open the same network drives as you, without a password. Passwords and "
+                "keys that you entered for the background service have to be entered again in Settings.")
+        if not _ask(text + "\n\nYour libraries and history stay. A conversion that is running starts again from the "
+                           "beginning. Windows asks for permission next."):
+            return
+        self.busy = True
+        self._refresh()
+        self.runner.stop()
+        if to_service:
+            write_network_paths(self.settings)
+        done = _as_administrator("mode service" if to_service else "mode signin")
+        if done and to_service:
+            start_with_windows(False)
+        else:
+            if done:
+                start_with_windows(True)
+            if not self.runner.status():  # refused, or not a service any more
+                self.runner.start()
+        self.last = self.runner.wait_until_ready()
+        self.busy = False
+        self._refresh()
+        if done:
+            self.balloon("It now runs in the background, also when nobody is signed in." if to_service else
+                         "It now runs while you are signed in.")
+        else:
+            _tell("Nothing was changed.", win32con.MB_ICONWARNING)
+
+    # ---- ending ----------------------------------------------------------
+    def _closed(self, *_):
+        win32gui.DestroyWindow(self.window)
+        return 0
+
+    def _signed_out(self, _window, _message, ending, _l):
+        if ending:
+            self.runner.stop(4)  # Windows waits only a few seconds
+        return 0
+
+    def _destroyed(self, *_):
+        self._stop.set()
+        if self._shown:
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.window, 0))
+            except pywintypes.error:
+                pass
+        self.runner.stop()
+        win32gui.PostQuitMessage(0)
+        return 0
+
+
+def write_network_paths(settings: Settings) -> None:
+    """The service cannot see M: and the like, so the libraries get their network address."""
+    from . import folders, movein
+    from .db import Database
+    drives = folders.my_drives()
+    if not drives:
+        return
+    folders.save_drives(settings.data_dir, drives)
+    if settings.db_path.exists():
+        db = Database(settings.db_path)
+        try:
+            movein.use_network_paths(db, drives)
+        finally:
+            db.close()
+
+
+def _quit_running(window_class: str) -> None:
+    window = win32gui.FindWindow(window_class, None)
+    if not window:
+        return
+    import win32process
+    pid = win32process.GetWindowThreadProcessId(window)[1]
+    process = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+    win32gui.PostMessage(window, win32con.WM_CLOSE, 0, 0)
+    if win32event.WaitForSingleObject(process, (STOP_SECONDS + 10) * 1000) != win32event.WAIT_OBJECT_0:
+        sys.exit(1)
+
+
+def _already_running(window_class: str):
+    """The lock, or None if another icon has it. It is separate for each person who is signed in."""
+    lock = win32event.CreateMutex(None, False, f"Local\\{window_class}")
+    return None if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS else lock
+
+
+def main(arguments: list[str]) -> None:
+    settings = Settings()
+    window_class = f"MediaOptimizerTray{settings.port}"
+    if "--forget" in arguments or "--startup" in arguments:
+        return start_with_windows("--startup" in arguments)
+    if "--bring-in" in arguments:
+        from .movein import bring_in_mine
+        bring_in_mine(settings)
+        return write_network_paths(settings)
+    if "--quit" in arguments:
+        return _quit_running(window_class)
+    quiet = "--quiet" in arguments
+    ctypes.windll.user32.SetProcessDPIAware()
+    runner = Runner(settings)
+    lock = _already_running(window_class)
+    if not lock:
+        if not quiet:
+            runner.wait_until_ready()
+            os.startfile(runner.url)
+        return None
+    if not (running := runner.status()):
+        from .movein import bring_in_mine
+        try:
+            bring_in_mine(settings)
+        except Exception as e:  # the app still starts; the older data stays where it is and is tried again next time
+            _tell("The settings of the copy you started by hand could not be brought over, and are still where they "
+                  f"were. The app starts without them.\n\n{type(e).__name__}: {e}", win32con.MB_ICONWARNING)
+        runner.start()
+    tray = Tray(settings, runner, window_class)
+    tray.busy = not running
+
+    def ready() -> None:
+        tray.last = running or runner.wait_until_ready()
+        tray.busy = False
+        win32gui.PostMessage(tray.window, _REFRESH, 0, 0)
+        if tray.last and not quiet:
+            tray.open()
+        elif not tray.last:
+            tray.balloon(f"The app does not answer. Details are in {settings.logs_dir / 'app.log'}")
+        tray.watch()
+    threading.Thread(target=ready, daemon=True).start()
+    win32gui.PumpMessages()
