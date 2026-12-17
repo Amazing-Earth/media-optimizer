@@ -139,7 +139,7 @@ export function SubtitlePicker({ info, list, files, keep, onKeep, onEmbed, canAd
       <Button onClick={() => { onKeep(info.mine); onEmbed(files.filter(f => mine.has(fileCode(f))), true) }}>My languages</Button>
       <Button onClick={() => { onKeep(list.map((_, i) => i)); onEmbed(files, true) }}>All</Button>
       <Button onClick={() => { onKeep([]); onEmbed(files, false) }}>None</Button></div>
-    <div className="rounded-lg border border-line divide-y divide-line">
+    <div className="rounded-lg border-2 border-line-strong divide-y-2 divide-line-strong">
       {first.map(language)}
       {rest.length > 0 && <div>
         <button type="button" aria-expanded={others} onClick={() => setOthers(o => !o)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-panel2">

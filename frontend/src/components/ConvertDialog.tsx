@@ -1,4 +1,4 @@
-import { Check, TriangleAlert } from 'lucide-react'
+import { Check, FilePlus, Search, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, bytes, type Codec, FORMAT_HELP, type MediaDetail, type Profile, type Subtitle } from '../api'
@@ -65,6 +65,15 @@ function HdrNote({ data, format, loading }: { data: Preview; format: string | nu
 }
 
 /** A few choices side by side, with the explanation of the chosen one only. */
+/** One numbered way to get subtitles, in a box of its own. */
+function Option({ n, title, hint, children }: { n: number; title: string; hint: string; children: ReactNode }) {
+  return <section className="rounded-lg border-2 border-line-strong bg-panel2/40 p-4">
+    <div className="flex items-start gap-3 mb-3">
+      <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-accent text-sm font-semibold text-white">{n}</span>
+      <div><h4 className="text-base font-semibold"><span className="sr-only">Option {n}: </span>{title}</h4><p className="text-sm text-muted">{hint}</p></div></div>
+    {children}</section>
+}
+
 function OneOf<T extends string>({ name, title, value, onPick, of }: { name: string; title: string; value: T | null; onPick: (v: T) => void; of: [T, string, string][] }) {
   return <fieldset><legend className="font-medium mb-1">{title}</legend>
     <div className="flex rounded-lg border border-line p-0.5">{of.map(([v, label, hint]) => <label key={v} title={hint}
@@ -173,7 +182,7 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
       className={`m-auto ${custom ? 'w-[min(60rem,calc(100vw-1.5rem))]' : 'w-[min(46rem,calc(100vw-1.5rem))]'} max-h-[calc(100dvh-1.5rem)] overflow-hidden rounded-xl border border-line bg-panel text-fg p-0 backdrop:bg-black/60`}>
       <div className="flex flex-col max-h-[calc(100dvh-1.75rem)]">
         <header className="px-5 pt-5 pb-3">
-          <h2 id="convert-title" className="text-lg font-semibold">How should these be converted?</h2>
+          <h2 id="convert-title" className="text-2xl font-semibold">How should these be converted?</h2>
           <p className="mt-1 text-sm text-muted">Nothing starts until you press Start converting.</p>
         </header>
         <div className="flex-1 overflow-auto px-5 pb-4 text-sm space-y-4">
@@ -203,18 +212,23 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
               {data.blocked.filter(b => !(data.total === 1 && b.reason.startsWith('HDR video: H.264'))).map(b => <p key={b.reason} className="text-warn">Left out, {videos(b.count)}: {b.reason}.</p>)}
               {!!data.little_ids.length && <div className="text-warn"><p>{videos(data.little_ids.length)} would hardly get smaller with these choices. The app throws away results that save too little, so {data.little_ids.length === 1 ? 'it is' : 'they are'} left out.</p>
                 <label className="mt-1.5 flex items-center gap-2 text-fg"><input type="checkbox" checked={little} onChange={e => setLittle(e.target.checked)} /> Try anyway, this is only an estimate</label></div>}
-              {!!ids.length && <div className="border-t-2 border-line pt-4">
-                <h3 className="text-base font-semibold">Subtitles</h3>
-                {only !== null ? movie && <div className="mt-2" id="subtitle-choices">
-                  {pending.map(s => <div key={s.id} className="mb-3"><SubtitleProgress s={s} title="A text subtitle is being checked">{!canAdd ? 'It is saved next to the movie when it fits.' : s.embed ? 'It appears in the list below, already ticked, when it is ready. Wait for it before you start.' : 'It appears in the list below when it is ready. Tick it there if you want it in the new file.'}</SubtitleProgress></div>)}
-                  {missed.map(s => <p key={s.id} role="status" className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-warn break-words [overflow-wrap:anywhere]">The text subtitle was not added. {s.message}</p>)}
-                  {list.length + beside.length > 0
-                  ? <SubtitlePicker info={data.tracks} list={list} files={beside} keep={kept} onKeep={setKeep} onEmbed={embed} canAdd={canAdd} originalDeleted={gone} coming={canAdd && pending.some(s => s.embed)} />
-                  : <p className="text-muted">This movie has no subtitles.</p>}</div>
+              {!!ids.length && <div className="border-t-4 border-line-strong pt-5">
+                <h3 className="text-xl font-semibold">Subtitles</h3>
+                {only !== null ? movie && <div className="mt-3 space-y-4" id="subtitle-choices">
+                  <Option n={1} title="Choose from the subtitles you have" hint="In the movie, and files next to it. What is ticked goes into the new file.">
+                    {list.length + beside.length > 0
+                      ? <SubtitlePicker info={data.tracks} list={list} files={beside} keep={kept} onKeep={setKeep} onEmbed={embed} canAdd={canAdd} originalDeleted={gone} coming={canAdd && pending.some(s => s.embed)} />
+                      : <p className="text-muted">This movie has no subtitles.</p>}</Option>
+                  <Option n={2} title="Add a text subtitle" hint={`${subs('picture') + subs('none') > 0 ? 'This movie has no text subtitle in your language. ' : ''}Look for one online, or use a file you already have. Do this before you start.`}>
+                    <div className="flex flex-wrap gap-2"><Button kind="soft" onClick={() => setFinding(true)}><Search size={14} /> Find text subtitles…</Button>
+                      <Button kind="soft" title="Use a subtitle file you already have" onClick={() => setAdding(true)}><FilePlus size={14} /> Add a subtitle file…</Button></div>
+                    {pending.map(s => <div key={s.id} className="mt-3"><SubtitleProgress s={s} title="A text subtitle is being checked">{!canAdd ? 'It is saved next to the movie when it fits.' : s.embed ? 'It appears in the list above, already ticked, when it is ready. Wait for it before you start.' : 'It appears in the list above when it is ready. Tick it there if you want it in the new file.'}</SubtitleProgress></div>)}
+                    {subs('picture') > 0 && <div className="mt-2"><More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More></div>}
+                    {missed.map(s => <p key={s.id} role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-warn break-words [overflow-wrap:anywhere]">The text subtitle was not added. {s.message}</p>)}
+                  </Option></div>
                   : <>{subs('none') < ids.length && <div className="mt-2" id="subtitle-choices"><SubtitleTracks mode={mode} info={data.tracks} onMode={setTracks} originalDeleted={gone} /></div>}
                 <p className="mt-3">{kinds.map(([k, label]) => `${subs(k)} ${label}`).join(' · ')}</p></>}
-                {only !== null && <p className="mt-2 flex flex-wrap items-center gap-2">{subs('picture') + subs('none') > 0 && <Button onClick={() => setFinding(true)}>Find text subtitles…</Button>}<Button title="Use a subtitle file you already have" onClick={() => setAdding(true)}>Add a subtitle file…</Button><span className="text-xs text-muted">Do this before you start.</span></p>}
-                {subs('picture') > 0 && <More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More>}
+                {only === null && subs('picture') > 0 && <More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More>}
                 {canAdd ? <>
                   <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={checkSubs} onChange={e => setCheckSubs(e.target.checked)} />
                     <span><span className="font-medium">Check subtitles while converting</span><span className="block text-muted">Compares text subtitles with the speech, and adds a corrected copy if one is off. Can take many minutes.</span></span></label>
@@ -228,8 +242,8 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
                 const l = libs.filter(x => x.protection_mode === m)
                 const ex = l.find(x => x.example)?.example
                 const beside = m === 'manual_approval' || m === 'separate_output'
-                return <div key={m} className="border-t-2 border-line pt-4">
-                  <h3 className="text-base font-semibold">What happens to your files{modes.length > 1 ? ` in ${l.map(x => x.name).join(', ')}` : ''}</h3>
+                return <div key={m} className="border-t-4 border-line-strong pt-5">
+                  <h3 className="text-xl font-semibold">What happens to your files{modes.length > 1 ? ` in ${l.map(x => x.name).join(', ')}` : ''}</h3>
                   <p className="mt-1 text-muted">{ORIGINALS[m === 'manual_approval' && keepOriginals ? 'manual_keep' : m]}</p>
                   {beside && ex && <More label="Where the new file goes">In the same folder as the original, for example:<span className="block mt-1 text-fg break-words [overflow-wrap:anywhere]">{ex.converted}</span></More>}</div>
               })}

@@ -6,6 +6,7 @@
   --color-panel: var(--panel);
   --color-panel2: var(--panel2);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
@@ -19,6 +20,7 @@
   --panel: #171b23;
   --panel2: #1f2430;
   --line: #2a3040;
+  --line-strong: #3d4558;  /* boxes and breaks that must stand out */
   --fg: #e6e9ef;
   --muted: #8b93a7;
   --accent: #4f9dff;
@@ -38,6 +40,7 @@
   --panel: #ffffff;
   --panel2: #eef1f6;
   --line: #d9dee8;
+  --line-strong: #b9c1d0;
   --fg: #1b2130;
   --muted: #5f6879;
   --accent: #1f6fe0;

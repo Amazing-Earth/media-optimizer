@@ -17,7 +17,7 @@
 A free Windows app that shows which videos waste the most space, converts them with your graphics card or processor, and checks every result. Nothing is replaced until you approve it.
 
 <p align="center">
-  <a href="https://github.com/OverlordSystems/media-optimizer/releases/download/0.1.7-dev/MediaOptimizer-0.1.7-dev-setup.exe"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
+  <a href="https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7-dev/MediaOptimizer-0.1.7-dev-setup.exe"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
   <sub>Version 0.1.7-dev for Windows 11 · you don't need Node or Python · <a href="#install">how to install</a></sub>
 </p>
 
@@ -85,7 +85,7 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 
 ## Install
 
-1. [Download the setup](https://github.com/OverlordSystems/media-optimizer/releases/download/0.1.7-dev/MediaOptimizer-0.1.7-dev-setup.exe) and run it. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
+1. [Download the setup](https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7-dev/MediaOptimizer-0.1.7-dev-setup.exe) and run it. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
 2. Windows may warn about an unknown publisher, because the setup is not signed yet. Choose **More info**, then **Run anyway**.
 3. Open **Media Optimizer** from the Start menu and choose your folders.
 

@@ -56,11 +56,12 @@ export function Stat({ label, value, hint, tone }: { label: string; value: React
 }
 
 export function Button({ children, onClick, kind = 'default', disabled, title, type = 'button' }: {
-  children: ReactNode; onClick?: () => void; kind?: 'default' | 'primary' | 'danger' | 'highlight'; disabled?: boolean
+  children: ReactNode; onClick?: () => void; kind?: 'default' | 'primary' | 'danger' | 'highlight' | 'soft'; disabled?: boolean
   title?: string; type?: 'button' | 'submit'
 }) {
   const k = kind === 'primary' ? 'bg-accent text-white border-accent hover:opacity-90'
     : kind === 'highlight' ? 'bg-warn text-black border-warn font-medium hover:opacity-90'
+    : kind === 'soft' ? 'border-accent/60 bg-accent/10 text-accent font-medium hover:bg-accent/20'
     : kind === 'danger' ? 'border-bad text-bad hover:bg-bad/10' : 'border-line hover:bg-panel2'
   return (
     <button type={type} title={title} disabled={disabled} onClick={onClick}
