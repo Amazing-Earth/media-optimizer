@@ -1,5 +1,6 @@
-import { FolderPlus, Pause, Pencil, Play, RefreshCw, Trash2, X } from 'lucide-react'
+import { ArrowUp, FolderPlus, Pause, Pencil, Play, RefreshCw, Trash2, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api, bytes, type Library, type Profile, type SystemStatus } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
 import FolderPicker from '../components/FolderPicker'
@@ -150,6 +151,11 @@ export default function Libraries() {
   const { data: sys } = usePoll(() => api.get<SystemStatus>('/api/system/status'), 0)
   const [err, setErr] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  // Only after "Add TV shows": an arrow at the button, until it is pressed. Forgotten in the history, so it does not come back.
+  const location = useLocation(), go = useNavigate()
+  const [tv, setTv] = useState(location.state?.add === 'tv')
+  const [arrow, setArrow] = useState(tv)
+  useEffect(() => { if (location.state) go('.', { replace: true, state: null }) }, [location.state, go])
   const [editing, setEditing] = useState<Library | null>(null)
   const [deleting, setDeleting] = useState<Library | null>(null)
   const [root, setRoot] = useState('')
@@ -169,18 +175,22 @@ export default function Libraries() {
       auto_optimize: f.has('auto_optimize'),
       add_synced_subtitles: f.has('add_synced_subtitles'),
       download_subtitles: f.has('download_subtitles'),
-    }).then(() => { setAdding(false); setRoot('') }))
+    }).then(() => { setAdding(false); setTv(false); setRoot('') }))
   }
 
   return (
-    <Page title="Libraries" actions={<Button kind="primary" onClick={() => setAdding(!adding)}><FolderPlus size={14} /> Add library</Button>}>
+    <Page title="Libraries" actions={<span className="relative">
+      <Button kind="primary" onClick={() => { if (adding) setTv(false); setArrow(false); setAdding(!adding) }}><FolderPlus size={14} /> Add library</Button>
+      {arrow && <span role="status" className="nudge pointer-events-none absolute right-0 top-full z-20 mt-2 flex flex-col items-end text-accent">
+        <ArrowUp size={28} strokeWidth={2.5} className="mr-10" aria-hidden />
+        <span className="mt-1 whitespace-nowrap rounded-lg border border-accent bg-panel px-3 py-1.5 text-sm font-medium shadow-lg">Click here to add your TV shows</span></span>}</span>}>
       <ErrorNote error={error ?? err} />
       {adding && (
         <Card title="New library" className="mb-4">
           <form onSubmit={submit} className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-            <Field label="Name"><input name="name" required className="inp" placeholder="Movies" /></Field>
-            <Field label="Type"><select name="kind" className="inp"><option value="movies">Movies</option><option value="tv">TV</option><option value="other">Other</option></select></Field>
-            <Field label="Media folder (local path or UNC share, e.g. \\NAS\Movies)" wide><span className="flex gap-2"><input name="root_path" required className="inp flex-1 min-w-0" placeholder="H:\Movies" value={root} onChange={e => setRoot(e.target.value)} />
+            <Field label="Name"><input name="name" required className="inp" placeholder={tv ? 'TV Shows' : 'Movies'} defaultValue={tv ? 'TV Shows' : ''} /></Field>
+            <Field label="Type"><select name="kind" className="inp" defaultValue={tv ? 'tv' : 'movies'}><option value="movies">Movies</option><option value="tv">TV</option><option value="other">Other</option></select></Field>
+            <Field label="Media folder (local path or UNC share, e.g. \\NAS\Movies)" wide><span className="flex gap-2"><input name="root_path" required className="inp flex-1 min-w-0" placeholder={tv ? 'H:\\Shows' : 'H:\\Movies'} value={root} onChange={e => setRoot(e.target.value)} />
               <Button onClick={() => setBrowse(!browse)}>Browse…</Button></span></Field>
             {sys?.service && <p className="md:col-span-2 text-xs text-muted -mt-1">The app runs as a Windows service, which cannot see mapped drives such as M:. For a folder on another computer, enter its network path, such as \\Server\Share\Movies. The service's account must be allowed to open it.</p>}
             {browse && <div className="md:col-span-2 text-sm"><FolderPicker single verb="Use" onPick={f => { setRoot(f[0].path); setBrowse(false) }} /></div>}
@@ -195,7 +205,7 @@ export default function Libraries() {
             <label className="md:col-span-2 flex items-center gap-2"><input name="auto_optimize" type="checkbox" /> {AUTO_LABEL}</label>
             <label className="md:col-span-2 flex items-center gap-2"><input name="add_synced_subtitles" type="checkbox" defaultChecked /> {SYNC_LABEL}</label>
             <label className="md:col-span-2 flex items-center gap-2"><input name="download_subtitles" type="checkbox" /> {DOWNLOAD_LABEL}</label>
-            <div className="md:col-span-2 flex gap-2"><Button type="submit" kind="primary">Save</Button><Button onClick={() => setAdding(false)}>Cancel</Button></div>
+            <div className="md:col-span-2 flex gap-2"><Button type="submit" kind="primary">Save</Button><Button onClick={() => { setAdding(false); setTv(false) }}>Cancel</Button></div>
           </form>
         </Card>)}
       {!libs?.length ? <Empty>No libraries yet. The app only opens videos in folders you add here.</Empty> :

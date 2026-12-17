@@ -1,6 +1,7 @@
-import { Captions, ChevronDown, ChevronRight, ListPlus } from 'lucide-react'
+import { Captions, ChevronDown, ChevronRight, FolderPlus, ListPlus } from 'lucide-react'
 import { Fragment, useState } from 'react'
-import { api, bytes, duration, syncSubtitles } from '../api'
+import { useNavigate } from 'react-router-dom'
+import { api, bytes, duration, type Library, syncSubtitles } from '../api'
 import MediaTable, { MOVIE_COLS } from '../components/MediaTable'
 import { useQueueVideos } from '../components/QueueVideos'
 import { Button, Empty, ErrorNote, Page, usePoll } from '../components/ui'
@@ -22,6 +23,8 @@ const EP_COLS = [
 
 export default function TvShows() {
   const { data, error, refresh } = usePoll(() => api.get<Series[]>('/api/tv/series'), 10000)
+  const { data: libs } = usePoll(() => api.get<Library[]>('/api/libraries'), 10000)
+  const go = useNavigate()
   const [open, setOpen] = useState<string | null>(null)
   const { start, msg, setMsg, notice } = useQueueVideos(refresh)
   const syncSeries = (series: string) => syncSubtitles({ series }).then(m => setMsg(`${series}: ${m}`)).catch(e => setMsg(String(e.message)))
@@ -29,7 +32,9 @@ export default function TvShows() {
     <Page title="TV Shows" actions={msg && <span className="text-sm text-muted">{msg}</span>}>
       <ErrorNote error={error} />
       {notice}
-      {!data?.length ? <Empty>No TV library scanned yet.</Empty> : (
+      {!data?.length ? <Empty>{!data || !libs ? 'Loading…' : libs.some(l => l.kind === 'tv') ? 'No episodes found yet. The Libraries page shows whether the scan is still running.' : <>
+        <p className="mb-4">No TV library scanned yet.</p>
+        <Button kind="primary" onClick={() => go('/libraries', { state: { add: 'tv' } })}><FolderPlus size={14} /> Add TV shows</Button></>}</Empty> : (
         <div className="rounded-lg border border-line overflow-hidden">
           <table className="w-full text-sm">
             <thead className="bg-panel text-muted text-xs uppercase"><tr>
