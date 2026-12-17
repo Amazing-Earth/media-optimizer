@@ -16,6 +16,11 @@
 
 A free Windows app that shows which videos waste the most space, converts them with your graphics card or processor, and checks every result. Nothing is replaced until you approve it.
 
+<p align="center">
+  <a href="https://github.com/OverlordSystems/media-optimizer/releases/download/0.1.6-dev/MediaOptimizer-0.1.6-dev-setup.exe"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
+  <sub>Version 0.1.6-dev for Windows 11 · you don't need Node or Python · <a href="#install">how to install</a></sub>
+</p>
+
 ![The queue: one movie converting, with the time of each step and live graphs of the computer](docs/images/readme/queue.png)
 
 ## Real results
@@ -80,9 +85,11 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 
 ## Install
 
-1. Download the setup from [Releases](../../releases) and run it. It installs HandBrake, FFmpeg and MKVToolNix for you.
+1. [Download the setup](https://github.com/OverlordSystems/media-optimizer/releases/download/0.1.6-dev/MediaOptimizer-0.1.6-dev-setup.exe) and run it. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
 2. Windows may warn about an unknown publisher, because the setup is not signed yet. Choose **More info**, then **Run anyway**.
 3. Open **Media Optimizer** from the Start menu and choose your folders.
+
+The green **Code** button above gives you the source code, not the app. Other versions are under [Releases](../../releases).
 
 You need Windows 11. An NVIDIA graphics card is optional but much faster. More help, also for folders on a server: [docs/INSTALL.md](docs/INSTALL.md).
 
