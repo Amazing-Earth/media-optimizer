@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import { api, type MediaDetail, mediaName, type Subtitle, type SubtitleSource } from '../api'
 import { useMyLanguages } from './MyLanguages'
 import { SubtitleCredit } from './SubtitleSources'
+import AddSubtitleFile from './AddSubtitleFile'
 import AddedSubtitle from './AddedSubtitle'
+import SubtitleProgress, { WORKING } from './SubtitleProgress'
 import { Button, ErrorNote, usePoll } from './ui'
 
 type Found = {
@@ -14,17 +16,17 @@ type Answer = { candidates: Found[]; problems: { source: string; message: string
 
 const LANGUAGE = 'find-subtitles-language'
 const remembered = () => { try { return localStorage.getItem(LANGUAGE) } catch { return null } }
-const WORKING = ['queued', 'syncing', 'applying']
 
 /** Looks for a text subtitle online, and saves the one that matches the speech next to the video. */
-export default function FindSubtitles({ mediaId, onClose }: { mediaId: number; onClose: () => void }) {
+export default function FindSubtitles({ mediaId, converting = false, onClose }: { mediaId: number; converting?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [chosen, setLanguage] = useState(remembered)
   const [source, setSource] = useState<string | null>(null)
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [pick, setPick] = useState<number | null>(null)
-  const [embed, setEmbed] = useState(false)
+  const [embed, setEmbed] = useState(converting)
   const [busy, setBusy] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [job, setJob] = useState<number | null>(null)
   const { data: media } = usePoll(() => api.get<MediaDetail>(`/api/media/${mediaId}`), 0)
@@ -75,6 +77,7 @@ export default function FindSubtitles({ mediaId, onClose }: { mediaId: number; o
           </div>
           {sources && <p className="text-xs text-muted">{usable.length ? 'Nothing suitable? Try another source. ' : 'No source is ready yet. '}
             Some sites need a free account or key. <Link to="/settings#subtitle-sources" className="text-accent underline">Set up sources in Settings</Link></p>}
+          {!job && <p className="flex flex-wrap items-center gap-2"><Button disabled={busy} onClick={() => setAdding(true)}>Add a subtitle file…</Button><span className="text-xs text-muted">If you already have one.</span></p>}
           {from === 'plex' && <p className="text-xs text-muted">Plex is experimental here. The app briefly adds the subtitle in Plex to get the file, then takes it out again and puts your subtitle choice back. You are told if that does not work.</p>}
           <ErrorNote error={error} />
 
@@ -91,16 +94,14 @@ export default function FindSubtitles({ mediaId, onClose }: { mediaId: number; o
                         c.hearing_impaired && 'with sound descriptions (SDH)', c.forced && 'forced: only foreign-language scenes'].filter(Boolean).join(' · ')}{c.other_language && <span className="text-warn"> · name of a {c.other_language} release</span>}</span></span></label>)}
                 </div></fieldset>
               <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={embed} onChange={e => setEmbed(e.target.checked)} />
-                <span>Also add it as a track inside the movie<span className="block text-xs text-muted">This happens the next time you convert the movie to MKV. It is never switched on by default.</span></span></label>
+                <span>Also add it as a track inside the movie<span className="block text-xs text-muted">{converting ? 'Needed if you want it in the new file.' : 'This happens the next time you convert the movie to MKV.'} It is never switched on by default.</span></span></label>
               <p className="text-xs text-muted">If the one you pick does not match the speech, the next best ones are tried.</p>
             </>}
           </div>}
 
           {job && !working && result?.status === 'synced' ? <AddedSubtitle s={result} language={languages?.find(l => l.code === result.language)?.name ?? language} />
-          : job && <div role="status" className={`rounded-lg border p-3 ${working ? 'border-line' : 'border-warn/40 bg-warn/10'}`}>
-            {working ? <p>{result?.status === 'queued' ? 'Waiting for its turn…' : 'Downloading, and comparing with the speech. This can take several minutes for a long movie.'} You can close this window; the result is also on the Subtitles page, under Done.</p>
-              : <p className="break-words [overflow-wrap:anywhere]">{result?.message}</p>}
-          </div>}
+          : working ? <SubtitleProgress s={result}>{converting ? 'You can close this window. The Convert window shows how far it is.' : 'You can close this window; the result is also on the Subtitles page, under Done.'}</SubtitleProgress>
+          : job && <div role="status" className="rounded-lg border border-warn/40 bg-warn/10 p-3"><p className="break-words [overflow-wrap:anywhere]">{result?.message}</p></div>}
           <p className="text-xs text-muted"><SubtitleCredit /></p>
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-t border-line">
@@ -112,6 +113,7 @@ export default function FindSubtitles({ mediaId, onClose }: { mediaId: number; o
               <Button kind={pick === null ? 'default' : 'primary'} disabled={busy || pick === null} onClick={() => add(pick)}>Add the one I picked</Button></div>)}
         </footer>
       </div>
+      {adding && <AddSubtitleFile mediaId={mediaId} converting={converting} onAdded={id => { setAdding(false); forget(); setJob(id) }} onClose={() => setAdding(false)} />}
     </dialog>
   )
 }

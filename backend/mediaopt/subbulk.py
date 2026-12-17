@@ -95,7 +95,8 @@ class Bulk:
                 state["strikes"][s.id] = state["strikes"].get(s.id, 0) + 1
                 if isinstance(e, QuotaExhausted | LoginFailed | NotConfigured) or state["strikes"][s.id] >= STRIKES:
                     state["skip"][s.id] = f"{s.name}: {e}"
-        self._save(state)
+        with self.db.tx():  # the search took a while: keep what was changed meanwhile, such as a stop
+            self._save({**self._load(), "skip": state["skip"], "strikes": state["strikes"]})
         return [asdict(c) for c in best_first(found, query, bool(lib["allow_hearing_impaired"]))[:most]], problems
 
     def finished(self, row: dict, problems: dict[str, str]) -> None:
@@ -103,16 +104,17 @@ class Bulk:
         now = self.db.one("SELECT status FROM subtitles WHERE id=?", (row["id"],))
         if now and now["status"] in ("queued", "syncing", "applying"):  # the app is closing; it goes on next time
             return
-        state = self._load()
         names = {s.id: s.name for s in self.pool.subtitle_sources()}
-        state["skip"].update({k: f"{names.get(k, k)}: {v}" for k, v in problems.items()})
-        saved = bool(now) and now["status"] in ("synced", "reported")
-        state["saved"] += saved
-        none_left = not self._sources(row, state)
-        if none_left and not saved and now:  # not a fair try
-            self.db.execute("DELETE FROM subtitles WHERE id=?", (row["id"],))
-        else:
-            state["done"] += 1
-        self._save(state)
+        with self.db.tx():
+            state = self._load()
+            state["skip"].update({k: f"{names.get(k, k)}: {v}" for k, v in problems.items()})
+            saved = bool(now) and now["status"] in ("synced", "reported")
+            state["saved"] += saved
+            none_left = not self._sources(row, state)
+            if none_left and not saved and now:  # not a fair try
+                self.db.execute("DELETE FROM subtitles WHERE id=?", (row["id"],))
+            else:
+                state["done"] += 1
+            self._save(state)
         if none_left:
             self.stop("; ".join(state["skip"].values()) or "no subtitle source is switched on", always=not saved)

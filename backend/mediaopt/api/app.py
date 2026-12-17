@@ -7,6 +7,8 @@ non-local address unless MEDIAOPT_ALLOW_REMOTE=1 is set explicitly.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -44,6 +46,7 @@ from ..db import Database
 from ..engines import dynamic_hdr, ffmpeg, ffprobe, find_executable, handbrake, subsync, verify
 from ..integrations import Integrations
 from ..providers import opensubtitles
+from ..providers.base import MAX_SUBTITLE_BYTES, UnusableFile
 from ..providers.http import ServiceError
 from ..providers.plexsubs import PlexSubtitles
 from ..worker import WorkerPool
@@ -157,6 +160,15 @@ class AddSubtitleIn(BaseModel):
     language: str = Field(max_length=20)
     number: int | None = None  # in the list of the last search; None tries the best few
     embed: bool = False  # also add it as a track when the video is converted
+
+
+class SubtitleFileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    data: str = Field(max_length=MAX_SUBTITLE_BYTES * 4 // 3 + 4)  # base64
+    language: str = Field(max_length=20)
+    forced: bool = False
+    check: bool = True  # compare it with the speech, and correct the timing
+    embed: bool = False
 
 
 class FindAllIn(BaseModel):
@@ -801,7 +813,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---- subtitles ------------------------------------------------------
     @app.get("/api/subtitles")
     def list_subtitles(status: str | None = None, limit: int = Query(500, le=2000)):
-        return subtitles.list_subtitles(db, tuple(status.split(",")) if status else (), limit=limit)
+        return subs.with_progress(
+            subtitles.list_subtitles(db, tuple(status.split(",")) if status else (), limit=limit))
 
     def _my_language(chosen: str | None) -> str:
         return _language(chosen) if chosen else subtitles.my_languages(db)[0]
@@ -816,8 +829,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           "COALESCE(SUM(status='queued'), 0) AS waiting, "
                           "COALESCE(SUM(status IN ('synced','in_sync','reported','rejected','not_found')), 0) AS done "
                           "FROM subtitles")
+        now = subs.with_progress(subtitles.list_subtitles(db, ("syncing", "applying"), limit=1))
         return {**suboverview.overview(db, _my_language(language), group, limit), "jobs": jobs_now,
-                "bulk": subs.bulk.progress()}
+                "bulk": subs.bulk.progress(), "now": now[0] if now else None}
 
     @app.post("/api/subtitles/find-all")
     def find_all_subtitles(body: FindAllIn):
@@ -881,7 +895,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def media_subtitles(media_id: int):
         if not db.one("SELECT id FROM media_files WHERE id=?", (media_id,)):
             raise HTTPException(404)
-        return subtitles.list_subtitles(db, media_id=media_id)
+        return subs.with_progress(subtitles.list_subtitles(db, media_id=media_id))
 
     @app.post("/api/media/{media_id}/subtitles/search")
     def find_subtitles(media_id: int, body: FindSubtitlesIn):
@@ -894,6 +908,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Downloads one from the last search, compares it with the speech and saves it next to the video."""
         with _conflict():
             return {"id": subs.add(media_id, _language(body.language), body.number, body.embed)}
+
+    @app.post("/api/media/{media_id}/subtitles/file")
+    def add_subtitle_file(media_id: int, body: SubtitleFileIn):
+        """Saves a subtitle file of the user's own next to the video. The file itself is sent, not its place."""
+        try:
+            with _conflict():
+                return {"id": subs.add_file(media_id, body.name, base64.b64decode(body.data, validate=True),
+                                            _language(body.language), body.forced, body.check, body.embed)}
+        except binascii.Error:
+            raise HTTPException(400, "the file did not arrive complete") from None
+        except (subtitles.SubtitleError, UnusableFile) as e:
+            raise HTTPException(400, str(e)) from None
 
     @app.get("/api/subtitle-sources")
     def subtitle_sources():

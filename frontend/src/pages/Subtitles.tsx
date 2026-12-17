@@ -2,6 +2,7 @@ import { Check, RefreshCw, Search, X } from 'lucide-react'
 import { useState } from 'react'
 import { api, mediaName, type Subtitle, type SubtitleOverview as Overview } from '../api'
 import FindSubtitles from '../components/FindSubtitles'
+import SubtitleProgress from '../components/SubtitleProgress'
 import SubtitleOverview from '../components/SubtitleOverview'
 import { SubtitleCredit } from '../components/SubtitleSources'
 import { SUB_STATUS_LABEL } from '../components/Status'
@@ -17,7 +18,7 @@ const FILTERS: { status: string; label: string; count?: 'attention' | 'active' |
     empty: 'Nothing is finished yet. Results appear here after you find or check subtitles from the Overview.' },
 ]
 
-const ORIGIN: Record<string, string> = { online: 'an online search', opensubtitles: 'OpenSubtitles', subsource: 'SubSource', plex: 'Plex' }
+const ORIGIN: Record<string, string> = { online: 'an online search', opensubtitles: 'OpenSubtitles', subsource: 'SubSource', plex: 'Plex', file: 'your own file' }
 
 const clock = (s: number) => {
   const t = Math.round(Math.max(0, s) * 10)
@@ -54,6 +55,7 @@ export default function Subtitles() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2"><span className="font-medium truncate">{mediaName({ ...s, title: s.media_title, path: s.media_path })}</span><Badge status={s.status} label={SUB_STATUS_LABEL[s.status] ?? s.status.replace('_', ' ')} /></div>
                   <div className="text-xs text-muted truncate">{track(s)}{s.cue_count != null ? ` · ${s.cue_count} lines` : ''}</div>
+                  {s.progress && <div className="mt-2"><SubtitleProgress s={s} /></div>}
                   {s.message && <div className="text-xs mt-0.5 text-muted break-words">{s.message}</div>}
                 </div>
                 <div className="flex flex-wrap justify-end gap-1.5 shrink-0">
@@ -62,7 +64,7 @@ export default function Subtitles() {
                     onClick={() => act(api.post(`/api/subtitles/${s.id}/approve`))}><Check size={14} /> Approve</Button>}
                   {['review_required', 'needs_review'].includes(s.status) && <Button title="Leave the subtitle as it is"
                     onClick={() => act(api.post(`/api/subtitles/${s.id}/reject`))}><X size={14} /> {s.status === 'review_required' ? 'Reject' : 'Dismiss'}</Button>}
-                  {['needs_review', 'failed'].includes(s.status) && <Button title="Check this video's subtitles again"
+                  {['needs_review', 'failed'].includes(s.status) && !(s.origin === 'file' && s.size_bytes === null) && <Button title="Check this video's subtitles again"
                     onClick={() => act(api.post('/api/subtitles/sync', { media_ids: [s.media_id], language: s.origin ? undefined : s.language ?? undefined }))}><RefreshCw size={14} /> Retry</Button>}
                 </div>
               </div>

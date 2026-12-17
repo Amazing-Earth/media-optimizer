@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import threading
+import time
+import uuid
 from collections import OrderedDict
 from dataclasses import asdict
 from pathlib import Path
@@ -20,7 +22,8 @@ from . import paths, replace, subbulk, subfetch
 from .db import Database
 from .engines import find_executable, subsync
 from .engines.verify import _lang
-from .providers.base import Candidate, ProviderError, best_first, matching, other_language
+from .providers.base import TEXT_FILES, Candidate, ProviderError, best_first, matching, other_language, save_srt
+from .providers.ownfile import OwnFile
 from .tracks import in_languages
 
 POLL_SECONDS = 2.0
@@ -28,6 +31,7 @@ SIDECAR_CODECS = {".srt": "subrip", ".ass": "ass", ".ssa": "ssa", ".vtt": "webvt
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
 STYLED_CODECS = {"ass", "ssa"}  # Plex often re-encodes the video to show these
 ACTIVE = ("queued", "syncing", "applying")
+READING = 0.9  # the part of a check that is spent on reading the video, for the progress bar
 # A normal request leaves these alone; "force" checks them again.
 SETTLED = ("in_sync", "synced", "rejected", "review_required")
 
@@ -183,6 +187,7 @@ class SubtitleWorker:
         self._stop = threading.Event()
         self._found: OrderedDict[tuple[int, str], list[Candidate]] = OrderedDict()  # the last searches
         self.bulk = subbulk.Bulk(db, pool)
+        self._now: dict | None = None  # how far the video is that is being checked
         self._proc = None
         self._thread: threading.Thread | None = None
 
@@ -283,19 +288,35 @@ class SubtitleWorker:
         try:
             shutil.rmtree(tmp, ignore_errors=True)
             tmp.mkdir(parents=True, exist_ok=True)
+            self._now = {"media_id": media["id"], "part": None, "eta_s": None, "step": "starting"}
             self._process(media, rows, tmp, {r["id"]: problems for r, problems in bulk})
         except Exception as e:
             for r in rows:
                 self._fail(r["id"], e)
         finally:
+            self._now = None
             shutil.rmtree(tmp, ignore_errors=True)
             for r, problems in bulk:
                 self.bulk.finished(r, problems)
+            if not self._stop.is_set():  # otherwise it is checked again at the next start
+                for r in rows:
+                    if r["origin"] == OwnFile.id and r["request"]:
+                        _discard(json.loads(r["request"])[0]["file_id"])
         return True
+
+    def with_progress(self, rows: list[dict]) -> list[dict]:
+        """Add ``progress`` to subtitles being worked on: the part done (None if unknown), time left and the step."""
+        now = self._now
+        for r in rows:
+            busy = now and r["media_id"] == now["media_id"] and r["status"] in ("syncing", "applying")
+            r["progress"] = {k: now[k] for k in ("part", "eta_s", "step")} if busy else None
+        return rows
 
     def _process(self, media: dict, rows: list[dict], tmp: Path, bulk: dict[int, dict]) -> None:
         lib = self.db.one("SELECT * FROM libraries WHERE id=?", (media["library_id"],))
         # Search before reading the whole video: there may be nothing to compare.
+        if bulk:
+            self._now = {"media_id": media["id"], "part": None, "eta_s": None, "step": "searching"}
         rows = [r for r in rows if r["id"] not in bulk or self._search_for(media, lib, r)]
         if not rows:
             return
@@ -310,12 +331,23 @@ class SubtitleWorker:
         if not replace.free_space_ok(str(tmp), int((media["duration_s"] or 0) * 32000 * len(wavs))):
             raise SubtitleError("not enough free space in the app's work folder")
         embedded = {r["stream_index"]: tmp / f"sub-{r['id']}.srt" for r in rows if r["kind"] == "embedded"}
+        begun, length = time.monotonic(), media["duration_s"] or 0
+
+        def reading(position: float) -> None:
+            part = min(1.0, position / length) if length else None
+            took = time.monotonic() - begun
+            self._now = {"media_id": media["id"], "step": "reading", "part": None if part is None else READING * part,
+                         "eta_s": round(took / part * (1 - part)) if part and part > 0.01 and took > 5 else None}
         # Holding the lock stops a finished conversion replacing the video while it is being read.
         with self.pool.media_lock(media["id"]):
-            subsync.extract(ffmpeg, media["path"], wavs, embedded, self._register)
+            begun = time.monotonic()
+            reading(0)
+            subsync.extract(ffmpeg, media["path"], wavs, embedded, self._register, progress=reading)
         vad = self.pool.setting("subtitle_vad", subsync.DEFAULT_VAD)
         budget = subfetch.Budget(self.pool.provider.max_candidates)
-        for r in rows:
+        for n, r in enumerate(rows):
+            self._now = {"media_id": media["id"], "step": "comparing", "eta_s": None,
+                         "part": READING + (1 - READING) * n / len(rows)}
             try:
                 if _not_saved(r) and r["request"]:
                     self._add_one(media, lib, r, wavs[audio_for[r["id"]]], tmp, ffmpeg, vad, bulk.get(r["id"], {}))
@@ -442,7 +474,10 @@ class SubtitleWorker:
             offers += [c for c in found if not c.forced and c not in offers]
         if not offers:
             raise LookupError("only forced subtitles were found; choose one from the list")
-        wanted = json.dumps([asdict(c) for c in offers[:self.pool.provider.max_candidates]])
+        return self._request(media, language, offers[:self.pool.provider.max_candidates], embed)
+
+    def _request(self, media: dict, language: str, offers: list[Candidate], embed: bool, status: str = "queued") -> int:
+        media_id, wanted = media["id"], json.dumps([asdict(c) for c in offers])
         with self.db.tx():
             for r in self.db.query("SELECT * FROM subtitles WHERE media_id=? AND language=? AND kind='sidecar'",
                                    (media_id, language)):
@@ -454,9 +489,40 @@ class SubtitleWorker:
                 self.db.execute("DELETE FROM subtitles WHERE id=?", (r["id"],))
             return self.db.execute(
                 "INSERT INTO subtitles(media_id, kind, path, language, forced, codec, is_text, origin, status, "
-                "request, embed) VALUES (?,'sidecar',?,?,?,'subrip',1,?,'queued',?,?)",
+                "request, embed) VALUES (?,'sidecar',?,?,?,'subrip',1,?,?,?,?)",
                 (media_id, self._free_name(media, language, offers[0]), language, int(offers[0].forced),
-                 offers[0].source, wanted, int(embed))).lastrowid
+                 offers[0].source, status, wanted, int(embed))).lastrowid
+
+    def add_file(self, media_id: int, name: str, data: bytes, language: str, forced: bool, check: bool,
+                 embed: bool) -> int:
+        """Add a subtitle file of the user's own. It is compared with the speech, or else saved as it is."""
+        media, lib = self._media(media_id)
+        name = re.split(r"[\\/]", name)[-1]
+        extension = os.path.splitext(name)[1].lower()
+        if extension not in TEXT_FILES:
+            raise SubtitleError(f"this kind of file cannot be added. Choose a text subtitle: {', '.join(TEXT_FILES)}")
+        if not check and lib["protection_mode"] == "dry_run":
+            raise LookupError("this library only does test runs, so nothing can be saved in it")
+        file = save_srt(data, extension, language, self.work_dir / f"own-{uuid.uuid4().hex}.srt")
+        c = Candidate(str(file), name, True, True, 0, 0.0, OwnFile.id, language, forced=forced)
+        try:
+            sub_id = self._request(media, language, [c], embed, "queued" if check else "applying")
+        except Exception:
+            _discard(str(file))
+            raise
+        if check:
+            return sub_id
+        try:
+            path = self.db.one("SELECT path FROM subtitles WHERE id=?", (sub_id,))["path"]
+            self._set(sub_id, work_path=str(file), cue_count=len(subsync.load_subs(file)),
+                      message=f"Saved as {os.path.basename(path)}, from {OwnFile.name}: {name}. "
+                              "It was added without comparing it with the speech.")
+            self._apply(sub_id, media, lib)
+        except Exception as e:
+            self._fail(sub_id, e)
+            raise
+        self.pool.on_added(path)
+        return sub_id
 
     def _free_name(self, media: dict, language: str, c: Candidate, own: int = 0) -> str:
         """``Movie.en.srt``, which Plex lists with its language. Never an existing file."""
@@ -483,7 +549,7 @@ class SubtitleWorker:
 
     def _add_one(self, media: dict, lib: dict, row: dict, wav: Path, tmp: Path, ffmpeg: str, vad: str,
                  problems: dict[str, str]) -> None:
-        sources = {s.id: s for s in self.pool.subtitle_sources()}
+        sources = {s.id: s for s in (*self.pool.subtitle_sources(), OwnFile())}
         offers = [(sources[c.source], c) for c in (Candidate(**x) for x in json.loads(row["request"]))
                   if c.source in sources]
         try:
@@ -493,6 +559,9 @@ class SubtitleWorker:
         except subfetch.NoMatch as e:
             self._check_stop()
             text = str(e)
+            if row["origin"] == OwnFile.id:
+                text = f"Your file was not added: {text.partition('Tried 1: ')[2] or text}. If you are sure it is " \
+                       "the right one, add it again without the timing check."
             self._set(row["id"], status="needs_review", message=(text[0].upper() + text[1:])[:2000])
             return
         r, c = pick.result, pick.candidate

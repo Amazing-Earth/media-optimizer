@@ -1,4 +1,5 @@
 """Finding subtitles by hand, and choosing which tracks to keep. All sites, and Plex, are fakes."""
+import base64
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ from test_opensubtitles import Site, _provider
 from test_synced_tracks import _expected
 
 from mediaopt import opener, tracks
+from mediaopt.engines import subsync
 from mediaopt.engines.ffprobe import SubtitleTrack, probe
 from mediaopt.engines.subsync import load_subs
 from mediaopt.providers import base
@@ -258,7 +260,7 @@ def _get(app, client, m, **body):
 
 
 @needs_engines
-def test_choose_one_and_fall_back_to_the_next(app_env, library, sub):
+def test_choose_one_and_fall_back_to_the_next(app_env, library, sub, monkeypatch):
     app, client, m, texts = _films(app_env, library)
     site, _ = sub
     folder = Path(m["path"]).parent
@@ -273,7 +275,20 @@ def test_choose_one_and_fall_back_to_the_next(app_env, library, sub):
     assert [c["release"] for c in r["candidates"]] == ["Wrong", "Right"]
     assert r["candidates"][0]["source_name"] == "SubSource"
     assert client.post(url + "add", json={"language": "eng", "number": 5}).status_code == 409
+    seen, real = [], subsync.extract
+
+    def watched(*a, progress, **k):  # what the page is told while the video is read
+        def ask(position):
+            progress(position)
+            seen.append(next(x["progress"] for x in client.get(f"/api/media/{m['id']}/subtitles").json()
+                             if x["status"] == "syncing"))
+        ask(m["duration_s"] / 2)
+        real(*a, progress=ask, **k)
+    monkeypatch.setattr(subsync, "extract", watched)
     s = _get(app, client, m, number=0)
+    assert seen[0] == {"part": 0.45, "eta_s": None, "step": "reading"}
+    assert seen[-1]["part"] == pytest.approx(0.9, abs=0.1)
+    assert s["progress"] is None
     target = folder / "Late Subs (2024).en.srt"
     assert s["status"] == "synced" and s["path"] == str(target), s["message"]
     assert s["message"] == ("Saved as Late Subs (2024).en.srt, from SubSource: Right. "
@@ -485,3 +500,47 @@ def test_library_default_for_tracks(app_env, tmp_path):
     url = f"/api/libraries/{lib['id']}"
     assert client.patch(url, json={"subtitle_tracks": "choose"}).status_code == 422
     assert client.patch(url, json={"subtitle_tracks": "text"}).json()["subtitle_tracks"] == "text"
+
+
+def _file(client, m, text, name="C:\\Somewhere\\My subs.srt", **body):
+    data = base64.b64encode(text if isinstance(text, bytes) else text.encode()).decode()
+    return client.post(f"/api/media/{m['id']}/subtitles/file",
+                       json={"name": name, "data": data, "language": "eng", **body})
+
+
+@needs_engines
+def test_own_file(app_env, library):
+    app, client, m, texts = _films(app_env, library)
+    folder, work = Path(m["path"]).parent, app.state.subs.work_dir
+    for text, name, why in ((b"PG" * 50, "a.sup", "text subtitle"), (b"\x00\x01" * 50, "a.srt", "not a text subtitle"),
+                            ("", "a.srt", "not a text subtitle")):
+        r = _file(client, m, text, name)
+        assert r.status_code == 400 and why in r.text, r.text
+    assert client.post(f"/api/media/{m['id']}/subtitles/file", json={
+        "name": "a.srt", "data": "%%", "language": "eng"}).status_code == 400
+
+    def rows():
+        return {s["id"]: s for s in client.get(f"/api/media/{m['id']}/subtitles").json()}
+    # It fits after a correction.
+    one = _file(client, m, texts["late"], embed=True).json()["id"]
+    assert rows()[one]["status"] == "queued"
+    assert _file(client, m, texts["late"]).status_code == 409  # one at a time
+    assert app.state.subs.run_next()
+    s = rows()[one]
+    target = folder / "Late Subs (2024).en.srt"
+    assert s["status"] == "synced" and s["path"] == str(target) and s["embed"] and s["release"] == "My subs.srt"
+    assert s["message"] == ("Saved as Late Subs (2024).en.srt, from your own file: My subs.srt. "
+                            "It matches the speech after moving it 2.5 s earlier.")
+    assert [e.start / 1000 for e in load_subs(target)] == pytest.approx(_expected(library), abs=0.3)
+    # It belongs to another film: refused, unless the user does not want the check.
+    before = _hashes(folder)
+    two = _file(client, m, texts["wrong"]).json()["id"]
+    assert app.state.subs.run_next()
+    s = rows()[two]
+    assert s["status"] == "needs_review" and s["message"].startswith("Your file was not added: My subs.srt (score")
+    assert _hashes(folder) == before
+    three = _file(client, m, texts["wrong"], check=False).json()["id"]
+    s = rows()[three]
+    assert len(rows()) == 2 and s["status"] == "synced" and "without comparing" in s["message"]
+    assert load_subs(s["path"])[0].text and Path(s["path"]).name == "Late Subs (2024).added.en.srt"
+    assert not app.state.subs.run_next() and not list(work.glob("own-*"))

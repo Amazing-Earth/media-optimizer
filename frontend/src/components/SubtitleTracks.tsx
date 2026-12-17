@@ -105,9 +105,9 @@ const Kind = ({ picture }: { picture: boolean }) => <span title={picture ? 'Imag
   className={`inline-block w-14 shrink-0 rounded py-0.5 text-center text-xs ${picture ? 'bg-warn/15 text-warn' : 'bg-good/15 text-good'}`}>{picture ? 'Picture' : 'Text'}</span>
 
 /** One list for one video: every subtitle it has, inside it or next to it. What is ticked goes into the new file. */
-export function SubtitlePicker({ info, list, files, keep, onKeep, onEmbed, canAdd, originalDeleted }: {
+export function SubtitlePicker({ info, list, files, keep, onKeep, onEmbed, canAdd, originalDeleted, coming = false }: {
   info: TrackInfo; list: ProbeSubtitleTrack[]; files: Subtitle[]; keep: number[]; onKeep: (k: number[]) => void
-  onEmbed: (files: Subtitle[], on: boolean) => void; canAdd: boolean; originalDeleted: Gone
+  onEmbed: (files: Subtitle[], on: boolean) => void; canAdd: boolean; originalDeleted: Gone; coming?: boolean
 }) {
   const [others, setOthers] = useState(false)
   const fileCode = (f: Subtitle) => code({ language: f.language } as ProbeSubtitleTrack)
@@ -151,6 +151,7 @@ export function SubtitlePicker({ info, list, files, keep, onKeep, onEmbed, canAd
       </div>}
     </div>
     {total ? <p className="mt-2"><b className="font-medium">The new file gets {total} {some.length === 1 ? `${some[0].name} ` : ''}{total === 1 ? 'subtitle' : 'subtitles'}</b>{some.length > 1 && `: ${and(some.map(g => `${count(g)} ${g.name}`))}`}.</p>
+      : coming ? <p className="mt-2">Nothing is ticked yet. The subtitle being checked is added when it is ready.</p>
       : <p role="alert" className="mt-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-warn">Nothing is ticked, so the new file gets no subtitles.</p>}
     <p className="mt-1 text-xs text-muted">{originalDeleted ? `The original is deleted ${WHEN[originalDeleted]}, so tracks you leave out are gone for good.` : 'Your original keeps all its subtitles.'}
       {files.length > 0 && (canAdd ? ' A file next to the movie also stays there.' : ' This quality makes files that nothing can be added to, so the file only stays next to the movie.')}</p>

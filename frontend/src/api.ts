@@ -36,6 +36,7 @@ export type Subtitle = {
   forced: number; codec: string; status: string; offset_s: number | null; scale: number | null
   cue_count: number | null; message: string | null; preview: { text: string; old_s: number; new_s: number }[]
   media_title: string | null; series: string | null; season: number | null; episode: number | null; media_path: string
+  progress?: { part: number | null; eta_s: number | null; step: 'starting' | 'searching' | 'reading' | 'comparing' } | null
 }
 export type Job = {
   id: number; media_id: number; profile: string; profile_name: string; status: string; priority: number; position: number
@@ -70,6 +71,7 @@ export type SubtitleOverview = {
     path: string; kind: string; state: 'ready' | 'busy' | 'waiting' | 'tried' | 'attention'; results?: string[] }[]
   jobs: { attention: number; active: number; waiting: number; done: number }
   bulk: { running: boolean; total: number; done: number; saved: number; stopped: string | null; left_out: string[] } | null
+  now: Subtitle | null
 }
 export type SubtitleSource = { id: string; name: string; enabled: boolean; ready: boolean; automatic: boolean }
 export type OpenSubtitles = {

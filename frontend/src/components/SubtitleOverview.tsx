@@ -1,9 +1,11 @@
-import { Captions, Search, X } from 'lucide-react'
+import { Captions, LoaderCircle, Search, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, mediaName, type OpenSubtitles, type SubtitleGroup, type SubtitleOverview as Overview, type SubtitleSource } from '../api'
+import { api, mediaName, type OpenSubtitles, type SubtitleGroup, type Subtitle, type SubtitleOverview as Overview, type SubtitleSource } from '../api'
 import { useLanguages, useMyLanguages } from './MyLanguages'
-import { Badge, Bar, Button, Empty, ErrorNote, usePoll } from './ui'
+import { left } from './JobSteps'
+import SubtitleProgress, { STEP } from './SubtitleProgress'
+import { Badge, Bar, Busy, Button, Empty, ErrorNote, usePoll } from './ui'
 
 const GROUPS: { id: SubtitleGroup; label: (l: string) => string; about: (l: string) => string; empty: (l: string) => string }[] = [
   { id: 'picture', label: () => 'Only picture subtitles', about: l => `The ${l} subtitles are pictures, so Plex may have to convert the whole video while you watch. A text subtitle avoids that.`, empty: l => `No video has only picture subtitles in ${l}.` },
@@ -15,6 +17,29 @@ const STATE = { ready: null, busy: ['syncing', 'In progress'], waiting: ['not_fo
 const PAGE = 100
 const videos = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'video' : 'videos'}`
 
+const percent = (part: number) => `${Math.round(part * 100)}%`
+const nameOf = (s: Subtitle) => mediaName({ ...s, title: s.media_title, path: s.media_path })
+
+/** A search for many videos: how far all of them are, and the one that is being worked on. */
+function Searching({ b, now, onStop }: { b: NonNullable<Overview['bulk']>; now: Subtitle | null; onStop: () => void }) {
+  const p = now?.progress
+  return <div role="status" className="rounded-lg border-2 border-accent bg-accent/15 p-4">
+    <div className="flex flex-wrap items-center gap-2.5 text-base font-semibold text-accent"><LoaderCircle size={18} className="shrink-0 animate-spin motion-reduce:animate-none" />
+      <span className="flex-1">{b.stopped ? 'Stopping after this video' : 'Finding subtitles'}</span>
+      <span className="tabular-nums">{b.done.toLocaleString()} of {b.total.toLocaleString()}</span>
+      {!b.stopped && <Button title="Finishes the current video and drops the rest" onClick={onStop}><X size={14} /> Stop</Button>}</div>
+    {b.stopped ? <p className="mt-2 text-sm">{b.stopped} The others are not searched now.</p>
+      : <><div className="mt-3"><Bar value={b.done + (p?.part ?? 0)} max={b.total} /></div>
+        <p className="mt-2 text-sm">{videos(b.done)} done, {b.saved.toLocaleString()} found</p></>}
+    {b.left_out.map(t => <p key={t} className="mt-1 text-sm text-warn break-words">Not asked any more: {t}</p>)}
+    <div className="mt-3 border-t border-accent/40 pt-3 text-sm">
+      <div className="flex gap-3"><span className="min-w-0 flex-1 truncate"><span className="text-muted">Now:</span> <b className="font-semibold">{now ? nameOf(now) : 'the next video'}</b></span>
+        {p?.part != null && <b className="font-semibold tabular-nums">{percent(p.part)}</b>}</div>
+      <div className="mt-2">{p?.part != null ? <Bar value={p.part} max={1} /> : <Busy />}</div>
+      <p className="mt-2">{STEP[p?.step ?? 'starting']}{p?.eta_s ? <span className="text-muted"> · {left(p.eta_s)}</span> : null}</p></div>
+  </div>
+}
+
 /** What the library has in the user's language, with a way to act on each video or on all of them. */
 export default function SubtitleOverview({ onFind, refreshKey }: { onFind: (id: number) => void; refreshKey: unknown }) {
   const [group, setGroup] = useState<SubtitleGroup | null>(null)
@@ -22,7 +47,10 @@ export default function SubtitleOverview({ onFind, refreshKey }: { onFind: (id: 
   const [err, setErr] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [chosen, setChosen] = useState('')
-  const { data, error, refresh } = usePoll(() => api.get<Overview>(`/api/subtitles/overview?limit=${limit}${group ? `&group=${group}` : ''}${chosen ? `&language=${chosen}` : ''}`), 3000, [group, limit, refreshKey, chosen])
+  const [active, setActive] = useState(false)
+  const { data, error, refresh } = usePoll(() => api.get<Overview>(`/api/subtitles/overview?limit=${limit}${group ? `&group=${group}` : ''}${chosen ? `&language=${chosen}` : ''}`), active ? 1500 : 3000, [group, limit, refreshKey, chosen])
+  const running = !!data?.now || !!data?.bulk?.running
+  useEffect(() => setActive(running), [running])
   const languages = useLanguages()
   const mine = useMyLanguages().data?.subtitle_languages ?? []
   const { data: sources } = usePoll(() => api.get<SubtitleSource[]>('/api/subtitle-sources'), 10000)
@@ -45,11 +73,12 @@ export default function SubtitleOverview({ onFind, refreshKey }: { onFind: (id: 
         : <span><span className="text-muted">Language:</span> {language}</span>}
       <Link to="/settings#subtitle-sources" className="text-accent underline">Change my languages</Link></div>
     {sources && !usable.length && <p className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm">Finding subtitles needs a source first. Connect Plex, or set up a subtitle site, in <Link to="/settings#subtitle-sources" className="text-accent underline">Settings</Link>. Checking the timing works without one.</p>}
-    {b && (b.running || b.stopped || b.total > 0) && <div role="status" className="rounded-lg border border-line bg-panel px-3 py-2.5 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2"><span>{b.running ? 'Finding subtitles' : b.stopped ? 'The last search for many videos stopped early' : 'The last search for many videos is finished'}: {b.done.toLocaleString()} of {videos(b.total)} done, {b.saved.toLocaleString()} found</span>
-        {b.running && <Button title="Finishes the current video and drops the rest" onClick={() => act(api.post('/api/subtitles/cancel'))}><X size={14} /> Stop</Button>}</div>
-      {b.running && <div className="mt-2"><Bar value={b.done} max={b.total} /></div>}
-      {b.stopped ? <p className="mt-1 text-warn break-words">{b.stopped} {b.done < b.total && 'The other videos can be tried later.'}</p>
+    {b?.running ? <Searching b={b} now={data.now} onStop={() => act(api.post('/api/subtitles/cancel'))} />
+      : data.now && <SubtitleProgress s={data.now} title={`Checking: ${nameOf(data.now)}`} />}
+    {b && !b.running && (b.stopped || b.total > 0) && <div role="status" className="rounded-lg border border-line bg-panel px-3 py-2.5 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2"><span>{b.stopped ? 'The last search for many videos stopped early' : 'The last search for many videos is finished'}: {b.done.toLocaleString()} of {videos(b.total)} done, {b.saved.toLocaleString()} found</span>
+        </div>
+      {b.stopped ? <p className="mt-1 text-warn break-words">{b.stopped} {b.done < b.total && `${videos(b.total - b.done)} ${b.total - b.done === 1 ? 'was' : 'were'} not searched. To go on, press Find text subtitles for all again.`}</p>
         : b.left_out.map(t => <p key={t} className="mt-1 text-warn break-words">Not asked any more: {t}</p>)}
     </div>}
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" role="group" aria-label="Show videos">
@@ -70,7 +99,7 @@ export default function SubtitleOverview({ onFind, refreshKey }: { onFind: (id: 
           return <li key={m.id} className="flex items-center gap-3 px-3 py-2">
             <span className="flex-1 min-w-0 truncate text-sm" title={m.path}>{mediaName(m)}{m.year && !m.series ? <span className="text-muted"> ({m.year})</span> : null}
               {m.results?.map(r => <span key={r} className="block truncate text-xs text-muted" title={r}>{r}</span>)}</span>
-            {s && <Badge status={s[0]} label={s[1]} />}
+            {s && <Badge status={s[0]} label={m.state === 'busy' && data.now?.media_id === m.id && data.now.progress?.part != null ? `${s[1]} ${percent(data.now.progress.part)}` : s[1]} />}
             {shown.id === 'unchecked'
               ? <Button disabled={busy} title="Compare the subtitles with the speech" onClick={() => act(api.post('/api/subtitles/sync', { media_ids: [m.id], language: data.language }))}><Captions size={14} /> Check timing</Button>
               : <Button disabled={busy} title="Look for a text subtitle online" onClick={() => onFind(m.id)}><Search size={14} /> Find subtitles</Button>}

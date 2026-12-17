@@ -195,6 +195,33 @@ def test_needs_a_source_and_can_be_stopped(app_env, rows):
     assert suboverview.ready(app.state.db, "eng", "missing") == ids
 
 
+def test_stop_while_a_site_is_asked(app_env, rows, monkeypatch):
+    """A stop that comes during the search is not forgotten, and the page says what is being done."""
+    app, client = app_env
+    ids = [rows(f"Film {n}") for n in range(3)]
+    p = app.state.pool.subsource
+    p.set_key("good-key")
+    client.post("/api/subtitles/find-all", json={"group": "missing"})
+    assert client.get(URL).json()["now"] is None
+    seen = []
+
+    def search(query):
+        seen.append(client.get(URL).json())
+        client.post("/api/subtitles/cancel")
+        seen.append(client.get(URL).json())
+        return iter(())
+    monkeypatch.setattr(p, "search", search)
+    assert app.state.subs.run_next()
+    now = seen[0]["now"]
+    assert now["media_id"] == ids[0] and now["progress"] == {"part": None, "eta_s": None, "step": "searching"}
+    assert [x["state"] for x in seen[0]["items"]] == ["busy", "waiting", "waiting"]
+    assert seen[1]["bulk"]["running"] and seen[1]["bulk"]["stopped"] == "You stopped it."
+    r = client.get(URL).json()
+    assert r["now"] is None and (r["bulk"]["running"], r["bulk"]["done"], r["bulk"]["stopped"]) == (
+        False, 1, "You stopped it.")
+    assert not app.state.subs.run_next()
+
+
 def test_sync_all_takes_only_this_language(app_env, rows):
     app, client = app_env
     rows("A", {}, {"language": "fra"}, {"language": None})

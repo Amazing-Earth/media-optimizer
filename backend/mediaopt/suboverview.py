@@ -5,7 +5,8 @@ from __future__ import annotations
 from .db import Database
 
 GROUPS = ("picture", "missing", "unchecked", "synced")
-SOURCES = {"online": "an online search", "opensubtitles": "OpenSubtitles", "subsource": "SubSource", "plex": "Plex"}
+SOURCES = {"online": "an online search", "opensubtitles": "OpenSubtitles", "subsource": "SubSource", "plex": "Plex",
+           "file": "your own file"}
 _ACTIVE = "s.status IN ('queued','syncing','applying')"
 _NOW = "s.status IN ('syncing','applying')"
 # A request has no file yet. A track without a language tag may be in any language, so it counts.

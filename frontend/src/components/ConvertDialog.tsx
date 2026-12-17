@@ -2,10 +2,12 @@ import { Check, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, bytes, type Codec, FORMAT_HELP, type MediaDetail, type Profile, type Subtitle } from '../api'
+import AddSubtitleFile from './AddSubtitleFile'
 import ConfirmDialog from './ConfirmDialog'
 import CustomSettings from './CustomSettings'
 import FindSubtitles from './FindSubtitles'
 import { type Draft, SCALE, toDraft } from './ProfileEditor'
+import SubtitleProgress, { WORKING } from './SubtitleProgress'
 import SubtitleTracks, { type Gone, languageNames, removal, SubtitlePicker, type TrackInfo, type TrackMode } from './SubtitleTracks'
 import { Button, useKeepOriginals, usePoll } from './ui'
 
@@ -86,6 +88,8 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
   const [keep, setKeep] = useState<number[] | null>(null)
   const [asking, setAsking] = useState(false)
   const [finding, setFinding] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [watching, setWatching] = useState<number[]>([])  // subtitles whose check was seen running here
   const [movie, setMovie] = useState<MediaDetail | null>(null)
   const [data, setData] = useState<Preview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -109,7 +113,11 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
     return () => { old = true }
   }, [only])
 
-  const { data: nextTo, refresh: refreshBeside } = usePoll(() => only === null ? Promise.resolve([]) : api.get<Subtitle[]>(`/api/media/${only}/subtitles`), 0, [only, finding])
+  const { data: nextTo, refresh: refreshBeside } = usePoll(() => only === null ? Promise.resolve([]) : api.get<Subtitle[]>(`/api/media/${only}/subtitles`), watching.length ? 1500 : 0, [only, finding, adding])
+  const pending = nextTo?.filter(s => s.kind === 'sidecar' && s.is_text && s.size_bytes === null && WORKING.includes(s.status)) ?? []
+  const unseen = pending.map(s => s.id).filter(i => !watching.includes(i)).join()
+  useEffect(() => { if (unseen) setWatching(w => [...w, ...unseen.split(',').map(Number)]) }, [unseen])
+  const missed = nextTo?.filter(s => watching.includes(s.id) && s.size_bytes === null && !WORKING.includes(s.status)) ?? []
 
   const libs = data?.libraries ?? []
   const own = new Set(libs.map(l => l.profile))
@@ -197,12 +205,15 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
                 <label className="mt-1.5 flex items-center gap-2 text-fg"><input type="checkbox" checked={little} onChange={e => setLittle(e.target.checked)} /> Try anyway, this is only an estimate</label></div>}
               {!!ids.length && <div className="border-t-2 border-line pt-4">
                 <h3 className="text-base font-semibold">Subtitles</h3>
-                {only !== null ? movie && <div className="mt-2" id="subtitle-choices">{list.length + beside.length > 0
-                  ? <SubtitlePicker info={data.tracks} list={list} files={beside} keep={kept} onKeep={setKeep} onEmbed={embed} canAdd={canAdd} originalDeleted={gone} />
+                {only !== null ? movie && <div className="mt-2" id="subtitle-choices">
+                  {pending.map(s => <div key={s.id} className="mb-3"><SubtitleProgress s={s} title="A text subtitle is being checked">{!canAdd ? 'It is saved next to the movie when it fits.' : s.embed ? 'It appears in the list below, already ticked, when it is ready. Wait for it before you start.' : 'It appears in the list below when it is ready. Tick it there if you want it in the new file.'}</SubtitleProgress></div>)}
+                  {missed.map(s => <p key={s.id} role="status" className="mb-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-warn break-words [overflow-wrap:anywhere]">The text subtitle was not added. {s.message}</p>)}
+                  {list.length + beside.length > 0
+                  ? <SubtitlePicker info={data.tracks} list={list} files={beside} keep={kept} onKeep={setKeep} onEmbed={embed} canAdd={canAdd} originalDeleted={gone} coming={canAdd && pending.some(s => s.embed)} />
                   : <p className="text-muted">This movie has no subtitles.</p>}</div>
                   : <>{subs('none') < ids.length && <div className="mt-2" id="subtitle-choices"><SubtitleTracks mode={mode} info={data.tracks} onMode={setTracks} originalDeleted={gone} /></div>}
                 <p className="mt-3">{kinds.map(([k, label]) => `${subs(k)} ${label}`).join(' · ')}</p></>}
-                {only !== null && subs('picture') + subs('none') > 0 && <p className="mt-2 flex flex-wrap items-center gap-2"><Button onClick={() => setFinding(true)}>Find text subtitles…</Button><span className="text-xs text-muted">Do this before you start.</span></p>}
+                {only !== null && <p className="mt-2 flex flex-wrap items-center gap-2">{subs('picture') + subs('none') > 0 && <Button onClick={() => setFinding(true)}>Find text subtitles…</Button>}<Button title="Use a subtitle file you already have" onClick={() => setAdding(true)}>Add a subtitle file…</Button><span className="text-xs text-muted">Do this before you start.</span></p>}
                 {subs('picture') > 0 && <More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More>}
                 {canAdd ? <>
                   <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={checkSubs} onChange={e => setCheckSubs(e.target.checked)} />
@@ -230,12 +241,14 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
           {custom && data && !!ids.length && <span className={`max-sm:hidden text-sm tabular-nums ${loading ? 'opacity-50' : ''}`}>{bytes(from)} → about <b>{bytes(to)}</b></span>}
           {data && !!ids.length && removed > 0 && <button type="button" className="flex-1 text-right text-xs text-muted hover:text-fg" title="Show the subtitle choices" onClick={() => document.getElementById('subtitle-choices')?.scrollIntoView({ block: 'center' })}>
             Leaves out {removed} subtitle {removed === 1 ? 'track' : 'tracks'}. <span className="text-accent underline">Change</span></button>}
-          <Button kind="primary" disabled={busy || loading || !!error || !ids.length || (only !== null && !movie)} onClick={() => loses ? setAsking(true) : start()}>{busy ? 'Starting…' : 'Start converting'}</Button>
+          <Button kind="primary" disabled={busy || loading || !!error || !ids.length || (only !== null && !movie)} onClick={() => loses || pending.length ? setAsking(true) : start()}>{busy ? 'Starting…' : 'Start converting'}</Button>
         </footer>
       </div>
-      {asking && loses && <ConfirmDialog title="Are you sure you want to remove these subtitles?" confirmKind="danger" message={loses} confirmLabel="Continue"
+      {asking && (loses || pending.length > 0) && <ConfirmDialog title={pending.length ? 'A subtitle is still being checked' : 'Are you sure you want to remove these subtitles?'} confirmKind="danger" confirmLabel={pending.length ? 'Start anyway' : 'Continue'}
+        message={<>{pending.length > 0 && <p className="mb-3">If you start now, the new file may be made without it. Choose Cancel to wait until it is ready.</p>}{loses}</>}
         onConfirm={() => { setAsking(false); start() }} onCancel={() => setAsking(false)} />}
-      {finding && only !== null && <FindSubtitles mediaId={only} onClose={() => setFinding(false)} />}
+      {adding && only !== null && <AddSubtitleFile converting={canAdd} mediaId={only} onAdded={() => setAdding(false)} onClose={() => setAdding(false)} />}
+      {finding && only !== null && <FindSubtitles converting={canAdd} mediaId={only} onClose={() => setFinding(false)} />}
     </dialog>
   )
 }

@@ -21,11 +21,10 @@ from . import tracks as tracks_of  # where a local name hides it
 from .engines import find_executable, subsync
 from .engines.ffprobe import MediaInfo, probe
 from .engines.verify import _lang
-from .subtitles import TEXT_CODECS, SubtitleError, choose_audio, match_sidecars
+from .subtitles import READING, TEXT_CODECS, SubtitleError, choose_audio, match_sidecars
 
 SUFFIX = "(synced)"
 UNNAMED = "Synced"
-READING = 0.9  # the part of the check that is spent on reading the video, for the progress bar
 Progress = Callable[[float, int | None, str], None]
 DOWNLOADED = ", synced)"  # "English (OpenSubtitles, synced)"
 
