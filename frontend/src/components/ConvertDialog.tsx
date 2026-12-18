@@ -5,6 +5,7 @@ import { api, bytes, type Codec, FORMAT_HELP, type MediaDetail, type Profile, ty
 import AddSubtitleFile from './AddSubtitleFile'
 import ConfirmDialog from './ConfirmDialog'
 import CustomSettings from './CustomSettings'
+import FindForMany from './FindForMany'
 import FindSubtitles from './FindSubtitles'
 import { type Draft, SCALE, toDraft } from './ProfileEditor'
 import SubtitleProgress, { WORKING } from './SubtitleProgress'
@@ -96,6 +97,7 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
   const [tracks, setTracks] = useState<TrackMode | ''>('')
   const [keep, setKeep] = useState<number[] | null>(null)
   const [asking, setAsking] = useState(false)
+  const [searching, setSearching] = useState(false)  // subtitles are being found for several movies
   const [finding, setFinding] = useState(false)
   const [adding, setAdding] = useState(false)
   const [watching, setWatching] = useState<number[]>([])  // subtitles whose check was seen running here
@@ -226,8 +228,14 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
                     {subs('picture') > 0 && <div className="mt-2"><More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More></div>}
                     {missed.map(s => <p key={s.id} role="status" className="mt-3 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-warn break-words [overflow-wrap:anywhere]">The text subtitle was not added. {s.message}</p>)}
                   </Option></div>
-                  : <>{subs('none') < ids.length && <div className="mt-2" id="subtitle-choices"><SubtitleTracks mode={mode} info={data.tracks} onMode={setTracks} originalDeleted={gone} /></div>}
-                <p className="mt-3">{kinds.map(([k, label]) => `${subs(k)} ${label}`).join(' · ')}</p></>}
+                  : <div className="mt-3 space-y-4" id="subtitle-choices">
+                    <Option n={1} title="Keep the subtitles you have" hint="Which of the subtitle tracks already in these movies go into the new files.">
+                      {subs('none') < ids.length || data.tracks.removed > 0 || data.tracks.other > 0 ? <SubtitleTracks mode={mode} info={data.tracks} onMode={setTracks} originalDeleted={gone} titled={false} />
+                        : <p className="text-muted">None of these movies have subtitles.</p>}
+                      <p className="mt-3 text-sm">{kinds.map(([k, label]) => `${subs(k)} ${label}`).join(' · ')}</p></Option>
+                    <Option n={2} title="Add text subtitles" hint={subs('picture') + subs('none') > 0 ? `${subs('picture') + subs('none')} of these have no text subtitle. Look for them online before you start.` : 'All of these movies have text subtitles.'}>
+                      {data.tracks.languages.length > 0 && <FindForMany ids={ids} count={subs('picture') + subs('none')} code={data.tracks.languages[0]} onRunning={setSearching} />}
+                    </Option></div>}
                 {only === null && subs('picture') > 0 && <More label="Why picture subtitles matter">They are images, not text, and many Plex apps cannot show them. While they are on, Plex has to re-encode the whole movie, which can cause buffering and works your server hard. Text subtitles avoid that.</More>}
                 {canAdd ? <>
                   <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={checkSubs} onChange={e => setCheckSubs(e.target.checked)} />
@@ -255,11 +263,11 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
           {custom && data && !!ids.length && <span className={`max-sm:hidden text-sm tabular-nums ${loading ? 'opacity-50' : ''}`}>{bytes(from)} → about <b>{bytes(to)}</b></span>}
           {data && !!ids.length && removed > 0 && <button type="button" className="flex-1 text-right text-xs text-muted hover:text-fg" title="Show the subtitle choices" onClick={() => document.getElementById('subtitle-choices')?.scrollIntoView({ block: 'center' })}>
             Leaves out {removed} subtitle {removed === 1 ? 'track' : 'tracks'}. <span className="text-accent underline">Change</span></button>}
-          <Button kind="primary" disabled={busy || loading || !!error || !ids.length || (only !== null && !movie)} onClick={() => loses || pending.length ? setAsking(true) : start()}>{busy ? 'Starting…' : 'Start converting'}</Button>
+          <Button kind="primary" disabled={busy || loading || !!error || !ids.length || (only !== null && !movie)} onClick={() => loses || pending.length || searching ? setAsking(true) : start()}>{busy ? 'Starting…' : 'Start converting'}</Button>
         </footer>
       </div>
-      {asking && (loses || pending.length > 0) && <ConfirmDialog title={pending.length ? 'A subtitle is still being checked' : 'Are you sure you want to remove these subtitles?'} confirmKind="danger" confirmLabel={pending.length ? 'Start anyway' : 'Continue'}
-        message={<>{pending.length > 0 && <p className="mb-3">If you start now, the new file may be made without it. Choose Cancel to wait until it is ready.</p>}{loses}</>}
+      {asking && (loses || pending.length > 0 || searching) && <ConfirmDialog title={searching ? 'Subtitles are still being found' : pending.length ? 'A subtitle is still being checked' : 'Are you sure you want to remove these subtitles?'} confirmKind="danger" confirmLabel={pending.length || searching ? 'Start anyway' : 'Continue'}
+        message={<>{searching && <p className="mb-3">Movies converted before their subtitle is found are made without it. You can keep this window open and start when the search is finished.</p>}{pending.length > 0 && <p className="mb-3">If you start now, the new file may be made without it. Choose Cancel to wait until it is ready.</p>}{loses}</>}
         onConfirm={() => { setAsking(false); start() }} onCancel={() => setAsking(false)} />}
       {adding && only !== null && <AddSubtitleFile converting={canAdd} mediaId={only} onAdded={() => setAdding(false)} onClose={() => setAdding(false)} />}
       {finding && only !== null && <FindSubtitles converting={canAdd} mediaId={only} onClose={() => setFinding(false)} />}

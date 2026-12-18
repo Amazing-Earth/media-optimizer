@@ -21,7 +21,7 @@ const percent = (part: number) => `${Math.round(part * 100)}%`
 const nameOf = (s: Subtitle) => mediaName({ ...s, title: s.media_title, path: s.media_path })
 
 /** A search for many videos: how far all of them are, and the one that is being worked on. */
-function Searching({ b, now, onStop }: { b: NonNullable<Overview['bulk']>; now: Subtitle | null; onStop: () => void }) {
+export function Searching({ b, now, onStop }: { b: NonNullable<Overview['bulk']>; now: Subtitle | null; onStop: () => void }) {
   const p = now?.progress
   return <div role="status" className="rounded-lg border-2 border-accent bg-accent/15 p-4">
     <div className="flex flex-wrap items-center gap-2.5 text-base font-semibold text-accent"><LoaderCircle size={18} className="shrink-0 animate-spin motion-reduce:animate-none" />
@@ -112,12 +112,14 @@ export default function SubtitleOverview({ onFind, refreshKey }: { onFind: (id: 
   </div>
 }
 
-function FindAll({ group, count, language, code, sources, onClose }: {
-  group: 'picture' | 'missing'; count: number; language: string; code: string; sources: SubtitleSource[]; onClose: (started?: boolean) => void
+/** Asks before a search for many videos: a group of the library, or the videos about to be converted (``ids``). */
+export function FindAll({ group, ids, count, language, code, sources, onClose }: {
+  group?: 'picture' | 'missing'; ids?: number[]; count: number; language: string; code: string; sources: SubtitleSource[]
+  onClose: (started?: boolean) => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const [source, setSource] = useState('')
-  const [embed, setEmbed] = useState(false)
+  const [embed, setEmbed] = useState(!!ids)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const { data: account } = usePoll(() => api.get<OpenSubtitles>('/api/integrations/opensubtitles'), 0)
@@ -126,7 +128,7 @@ function FindAll({ group, count, language, code, sources, onClose }: {
   const left = account?.quota?.remaining
   const start = () => {
     setBusy(true)
-    api.post('/api/subtitles/find-all', { group, source: source || undefined, embed, language: code })
+    api.post('/api/subtitles/find-all', { ...(ids ? { media_ids: ids } : { group }), source: source || undefined, embed, language: code })
       .then(() => onClose(true)).catch(e => { setErr(String(e.message)); setBusy(false) })
   }
   return <dialog ref={ref} aria-labelledby="find-all-title" onCancel={e => { e.preventDefault(); onClose() }}
@@ -144,7 +146,7 @@ function FindAll({ group, count, language, code, sources, onClose }: {
       <select className="inp" value={source} disabled={busy} onChange={e => setSource(e.target.value)}><option value="">All sources</option>
         {sources.map(s => <option key={s.id} value={s.id}>{s.name}{s.id === 'plex' ? ' (experimental)' : ''}</option>)}</select></label>
     <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={embed} disabled={busy} onChange={e => setEmbed(e.target.checked)} />
-      <span>Also add them as tracks inside the movies<span className="block text-xs text-muted">This happens the next time you convert each one to MKV.</span></span></label>
+      <span>Also add them as tracks inside the movies<span className="block text-xs text-muted">{ids ? 'A subtitle found before its movie is converted goes into the new file. Movies converted earlier get it the next time.' : 'This happens the next time you convert each one to MKV.'}</span></span></label>
     <div className="mt-5 flex justify-end gap-2"><Button onClick={() => onClose()}>Cancel</Button><Button kind="primary" disabled={busy} onClick={start}>Start</Button></div>
   </dialog>
 }

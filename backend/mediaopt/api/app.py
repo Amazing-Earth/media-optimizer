@@ -172,7 +172,8 @@ class SubtitleFileIn(BaseModel):
 
 
 class FindAllIn(BaseModel):
-    group: Literal["picture", "missing"]
+    group: Literal["picture", "missing"] | None = None
+    media_ids: list[int] | None = Field(None, max_length=10000)  # instead of a group: those of these that need one
     source: Literal["plex", "opensubtitles", "subsource"] | None = None
     embed: bool = False
     language: str | None = Field(None, max_length=20)  # instead of the user's first one
@@ -838,7 +839,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Looks for a subtitle for every video of the group that was not tried yet."""
         language = _my_language(body.language)
         with _conflict():
-            ids = suboverview.ready(db, language, body.group)
+            if body.media_ids is not None:
+                wanted = set(body.media_ids)
+                ids = [i for g in ("picture", "missing") for i in suboverview.ready(db, language, g) if i in wanted]
+            elif body.group:
+                ids = suboverview.ready(db, language, body.group)
+            else:
+                raise HTTPException(422, "say which videos")
             if not ids:
                 raise LookupError("there is nothing left to look for in this list")
             return {"queued": subs.find_all(ids, language, body.source, body.embed)}

@@ -233,3 +233,18 @@ def test_sync_all_takes_only_this_language(app_env, rows):
     client.post("/api/subtitles/cancel")
     assert _groups(client)["unchecked"] == (1, 1)
     assert client.get(URL).json()["jobs"] == {"attention": 0, "active": 0, "waiting": 0, "done": 1}
+
+
+@needs_engines
+def test_find_for_the_movies_being_converted(site):
+    """The Convert window looks only for the chosen movies, and skips those that have a text subtitle."""
+    app, client, fake = site
+    from mediaopt import suboverview
+    late = _media(client, "Late Subs")["id"]
+    good = next(r["id"] for r in suboverview.videos(app.state.db, "eng") if r["group"] in ("unchecked", "synced"))
+    assert client.post("/api/subtitles/find-all", json={}).status_code == 422
+    assert client.post("/api/subtitles/find-all", json={"media_ids": [good]}).status_code == 409  # has text
+    r = client.post("/api/subtitles/find-all", json={"media_ids": [late, good], "embed": True})
+    assert r.json() == {"queued": 1}
+    b = client.get(URL).json()["bulk"]
+    assert (b["running"], b["total"]) == (True, 1)

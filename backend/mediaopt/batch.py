@@ -12,7 +12,7 @@ from .engines import dynamic_hdr, handbrake
 from .engines.verify import _lang
 
 _FIELDS = ("id", "title", "year", "series", "season", "episode", "path", "size_bytes", "video_codec", "resolution",
-           "hdr", "status")
+           "hdr", "status", "audio_codecs")
 
 
 # How the subtitles of media file {0} are stored: text if any are, otherwise picture or styled. NULL without subtitles.

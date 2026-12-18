@@ -73,8 +73,8 @@ export const removal = (list: ProbeSubtitleTrack[], keep: number[], added: Subti
 }
 
 /** Which of the existing subtitle tracks the converted files keep, for several videos at once. */
-export default function SubtitleTracks({ mode, onMode, info, originalDeleted }: {
-  mode: TrackMode | ''; onMode: (m: TrackMode) => void; info: TrackInfo; originalDeleted: Gone
+export default function SubtitleTracks({ mode, onMode, info, originalDeleted, titled = true }: {
+  mode: TrackMode | ''; onMode: (m: TrackMode) => void; info: TrackInfo; originalDeleted: Gone; titled?: boolean
 }) {
   const my = languageNames(info.languages)
   const removes = info.removed > 0 ? ` Removes ${tracks(info.removed)}.` : ''
@@ -85,7 +85,7 @@ export default function SubtitleTracks({ mode, onMode, info, originalDeleted }: 
     ['text', 'Remove picture subtitles, keep text ones', 'Forced tracks stay. So does a picture subtitle when there is no other subtitle in its language.'],
   ]
   const most = info.most
-  return <fieldset><legend className="font-medium mb-1">Which subtitle tracks to keep</legend>
+  return <fieldset><legend className={titled ? 'font-medium mb-1' : 'sr-only'}>Which subtitle tracks to keep</legend>
     {most && (info.many > 0 || info.other > 0) && <p role="note" className="mb-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2">
       <b className="font-medium">{mediaName(most)} has {most.tracks} subtitle {most.tracks === 1 ? 'track' : 'tracks'}{most.languages > 1 && ` in ${most.languages} languages`}.</b>{' '}
       {info.many > 1 && `${info.many} of these videos have more than ${info.limit}. `}

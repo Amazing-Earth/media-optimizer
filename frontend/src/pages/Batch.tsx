@@ -1,13 +1,13 @@
-import { ChevronDown, ChevronRight, ListPlus } from 'lucide-react'
+import { CheckSquare, ChevronDown, ChevronRight, ListPlus, Square } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, bytes, type Library, mediaName, type Profile } from '../api'
+import { api, bytes, formatAudioSummary, formatCodec, formatResolution, type Library, mediaName, type Profile } from '../api'
 import { useQueueVideos } from '../components/QueueVideos'
 import { MEANING } from '../components/Status'
 import { Button, Empty, ErrorNote, Page, useKeepOriginals, usePoll } from '../components/ui'
 
 type Item = { id: number; title: string | null; year: number | null; series: string | null; season: number | null; episode: number | null
-  path: string; size_bytes: number; est_size_bytes: number; video_codec: string | null; resolution: string | null; hdr: string | null; library: string }
+  path: string; size_bytes: number; est_size_bytes: number; video_codec: string | null; resolution: string | null; hdr: string | null; audio_codecs: string | null; library: string }
 type Scan = { library_id: number; running: boolean; found: number }
 type Plan = { items: Item[]; left_out: Record<string, number>; needs_approval: boolean }
 
@@ -28,6 +28,8 @@ const LEFT: Record<string, { label: string; help: string }> = {
 }
 const SHOWN = 100
 const sum = (list: Item[], f: (m: Item) => number) => list.reduce((n, m) => n + f(m), 0)
+// Title, picture, sound and size, lined up like the Movies page.
+const ROW = 'grid grid-cols-[auto_minmax(0,1fr)_auto] md:grid-cols-[auto_minmax(0,1fr)_10rem_14rem_9rem] items-center gap-x-4'
 
 function GroupBox({ label, state, onChange }: { label: string; state: 'all' | 'some' | 'none'; onChange: () => void }) {
   const ref = useRef<HTMLInputElement>(null)
@@ -88,6 +90,9 @@ export default function Batch() {
             <label key={b} className="flex items-center gap-1.5"><input type="checkbox" checked={by.includes(b)}
               onChange={() => setBy((Object.keys(BY) as By[]).filter(x => x === b ? !by.includes(b) : by.includes(x)))} /> {BY[b].label}</label>)}</div></fieldset>
       </div>
+      {!!data?.items.length && <div className="flex flex-wrap items-center gap-2 mb-3">
+        <Button disabled={!off.size} onClick={() => setOff(new Set())}><CheckSquare size={14} /> Check all</Button>
+        <Button disabled={!chosen.length} onClick={() => setOff(new Set(data.items.map(m => m.id)))}><Square size={14} /> Uncheck all</Button></div>}
       <div role="status">{msg && <p className="mb-3 text-sm">{msg} <Link to="/queue" className="text-accent underline">Open the queue</Link></p>}</div>
       {notice}
       {!!chosen.length && <p className="mb-3 text-sm">Chosen: <b>{chosen.length}</b> of {data?.items.length} · {bytes(sum(chosen, m => m.size_bytes))} → about {bytes(sum(chosen, m => m.est_size_bytes))} · <span className="text-good">saves about {bytes(sum(chosen, m => m.size_bytes - m.est_size_bytes))}</span></p>}
@@ -110,10 +115,16 @@ export default function Batch() {
                 </button>
               </div>
               {isOpen && <ul className="border-t border-line text-sm">
-                {list.slice(0, SHOWN).map(m => <li key={m.id} className="border-b border-line last:border-b-0">
-                  <label className="flex items-center gap-3 px-3 py-1.5 hover:bg-panel2"><input type="checkbox" checked={!off.has(m.id)} onChange={() => setOff(toggle(off, m.id))} />
-                    <span className="flex-1 min-w-0 truncate" title={m.path}>{mediaName(m)}{!m.series && m.year ? <span className="text-muted"> ({m.year})</span> : null}</span>
-                    <span className="text-muted whitespace-nowrap tabular-nums">{bytes(m.size_bytes)} → {bytes(m.est_size_bytes)}</span></label></li>)}
+                <li aria-hidden className={`${ROW} hidden md:grid px-3 py-1.5 text-xs uppercase tracking-wide text-muted border-b border-line`}>
+                  <span className="w-[13px]" /><span>Title</span><span>Video</span><span>Audio</span><span className="text-right">Size</span></li>
+                {list.slice(0, SHOWN).map(m => { const a = formatAudioSummary(m.audio_codecs)
+                  return <li key={m.id} className="border-b border-line last:border-b-0">
+                  <label className={`${ROW} px-3 py-1.5 hover:bg-panel2`}><input type="checkbox" checked={!off.has(m.id)} onChange={() => setOff(toggle(off, m.id))} />
+                    <span className="min-w-0 truncate" title={m.path}>{mediaName(m)}{!m.series && m.year ? <span className="text-muted"> ({m.year})</span> : null}</span>
+                    <span className="hidden md:block whitespace-nowrap leading-tight">{formatResolution(m.resolution)}{m.hdr ? <span className="ml-1.5 text-warn text-xs">{m.hdr}</span> : null}
+                      <span className="block text-xs text-muted">{formatCodec(m.video_codec)}</span></span>
+                    <span className="hidden md:block min-w-0 truncate text-muted" title={a.full !== a.short ? `Audio tracks: ${a.full}` : undefined}>{a.short}</span>
+                    <span className="text-right whitespace-nowrap tabular-nums leading-tight">{bytes(m.size_bytes)}<span className="block text-xs text-muted">→ {bytes(m.est_size_bytes)}</span></span></label></li> })}
                 {list.length > SHOWN && <li className="px-3 py-2 text-muted">And {list.length - SHOWN} smaller ones. The box at the top of the group covers them too.</li>}
               </ul>}
             </section>)

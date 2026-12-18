@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-11-22D3EE?style=for-the-badge&labelColor=0b0f19" alt="Windows 11" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-GPL--3.0-8B5CF6?style=for-the-badge&labelColor=0b0f19" alt="Licence: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/Status-0.1.7--dev-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7-dev" />
+  <img src="https://img.shields.io/badge/Status-0.1.7.1-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.1" />
 </p>
 
 **Make your movie and TV library smaller, without losing Dolby Vision, HDR10+ or your originals.**
@@ -17,8 +17,8 @@
 A free Windows app that shows which videos waste the most space, converts them with your graphics card or processor, and checks every result. Nothing is replaced until you approve it.
 
 <p align="center">
-  <a href="https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7-dev/MediaOptimizer-0.1.7-dev-setup.exe"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
-  <sub>Version 0.1.7-dev for Windows 11 · you don't need Node or Python · <a href="#install">how to install</a></sub>
+  <a href="https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7.1/MediaOptimizer-0.1.7.1-setup.exe"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
+  <sub>Version 0.1.7.1 for Windows 11 · you don't need Node or Python · <a href="#install">how to install</a></sub>
 </p>
 
 ![The queue: one movie converting, with the time of each step and live graphs of the computer](docs/images/readme/queue.png)
@@ -85,7 +85,7 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 
 ## Install
 
-1. [Download the setup](https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7-dev/MediaOptimizer-0.1.7-dev-setup.exe) and run it. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
+1. [Download the setup](https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7.1/MediaOptimizer-0.1.7.1-setup.exe) and run it. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
 2. Windows may warn about an unknown publisher, because the setup is not signed yet. Choose **More info**, then **Run anyway**.
 3. Open **Media Optimizer** from the Start menu and choose your folders.
 
