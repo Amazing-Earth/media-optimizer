@@ -113,6 +113,9 @@ The full list is in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md), and what comes
   <img src="https://img.shields.io/badge/-HandBrake-B5482A?style=flat-square&logoColor=white" alt="HandBrake" />
   <img src="https://img.shields.io/badge/-FFmpeg-007808?logo=ffmpeg&style=flat-square&logoColor=white" alt="FFmpeg" />
   <img src="https://img.shields.io/badge/-Built_with_Claude-D97757?logo=claude&style=flat-square&logoColor=white" alt="Built with Claude" />
+  <img src="https://img.shields.io/badge/-Codex-10A37F?style=flat-square&logoColor=white" alt="Codex" />
+  <img src="https://img.shields.io/badge/-Qwen-615CED?logo=qwen&style=flat-square&logoColor=white" alt="Qwen" />
+  <img src="https://img.shields.io/badge/-Ollama-000000?logo=ollama&style=flat-square&logoColor=white" alt="Ollama" />
 </p>
 
 ## For developers
