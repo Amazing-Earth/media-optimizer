@@ -112,6 +112,7 @@ The full list is in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md), and what comes
   <img src="https://img.shields.io/badge/-Tailwind_CSS-0F172A?logo=tailwindcss&style=flat-square&logoColor=white" alt="Tailwind CSS" />
   <img src="https://img.shields.io/badge/-HandBrake-B5482A?style=flat-square&logoColor=white" alt="HandBrake" />
   <img src="https://img.shields.io/badge/-FFmpeg-007808?logo=ffmpeg&style=flat-square&logoColor=white" alt="FFmpeg" />
+  <img src="https://img.shields.io/badge/-Built_with_Claude-D97757?logo=claude&style=flat-square&logoColor=white" alt="Built with Claude" />
 </p>
 
 ## For developers
