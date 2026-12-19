@@ -2,11 +2,12 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/hero-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/hero-light.svg" />
-    <img src="docs/images/readme/hero-dark.svg" width="100%" alt="Media Optimizer: a smaller movie and TV library, with Dolby Vision and HDR10+ kept" />
+    <img src="docs/images/readme/hero-dark.svg" width="100%" alt="Media Optimizer by Amazing-Earth: a smaller movie and TV library, with Dolby Vision and HDR10+ kept" />
   </picture>
 </p>
 
 <p align="center">
+  <a href="https://github.com/Amazing-Earth"><img src="https://img.shields.io/badge/By-Amazing--Earth-F59E0B?style=for-the-badge&labelColor=0b0f19" alt="By Amazing-Earth" /></a>
   <img src="https://img.shields.io/badge/Windows-11-22D3EE?style=for-the-badge&labelColor=0b0f19" alt="Windows 11" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-GPL--3.0-8B5CF6?style=for-the-badge&labelColor=0b0f19" alt="Licence: GPL-3.0" /></a>
   <img src="https://img.shields.io/badge/Status-0.1.7.1-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.1" />
@@ -137,4 +138,6 @@ Please test with generated clips, not your own movies: `python scripts\make_test
 
 The hard work is done by [HandBrake](https://handbrake.fr), [FFmpeg](https://ffmpeg.org), [MKVToolNix](https://mkvtoolnix.download), [dovi_tool](https://github.com/quietvoid/dovi_tool), [hdr10plus_tool](https://github.com/quietvoid/hdr10plus_tool) and [ffsubsync](https://github.com/smacke/ffsubsync). Thank you to the people who make them. Their licences are in [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
 
-Media Optimizer is free software under the [GNU GPL v3.0](LICENSE).
+Media Optimizer is made by [Amazing-Earth](https://github.com/Amazing-Earth). Copyright (C) 2026 Amazing-Earth.
+
+It is free software under the [GNU GPL v3.0](LICENSE): you may use, change and share it, and copies and changed versions must keep this notice and stay under the same licence.
