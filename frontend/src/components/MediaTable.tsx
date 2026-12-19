@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Captions, ChevronLeft, ChevronRight, ListPlus, X } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import {
   api, bytes, duration, formatAudioSummary, formatCodec, formatResolution,
   type Media, type MediaCounts, plural, savings, syncSubtitles,
@@ -7,7 +7,8 @@ import {
 import MediaDetailDrawer from './MediaDetailDrawer'
 import { useQueueVideos } from './QueueVideos'
 import { Hint, MediaStatus, StatusHelp } from './Status'
-import { Button, Empty, ErrorNote, usePoll } from './ui'
+import { Button, Empty, ErrorNote } from './ui'
+import { usePoll } from './hooks'
 
 const LIMIT = 200
 
@@ -26,7 +27,7 @@ const CHIPS: FilterChip[] = [
 
 type Col = { key: string; label: string; sort?: string; render: (m: Media) => ReactNode; right?: boolean }
 
-export const MOVIE_COLS: Col[] = [
+const MOVIE_COLS: Col[] = [
   {
     key: 'title', label: 'Title', sort: 'title',
     render: m => (
@@ -80,7 +81,8 @@ export const MOVIE_COLS: Col[] = [
   { key: 'status', label: 'Status', sort: 'status', render: m => <MediaStatus m={m} /> },
 ]
 
-export default function MediaTable({ params, cols = MOVIE_COLS }: { params: Record<string, string>; cols?: Col[] }) {
+export default function MediaTable({ params, firstColumn }: { params: Record<string, string>; firstColumn?: Col }) {
+  const cols = firstColumn ? [firstColumn, ...MOVIE_COLS.slice(1)] : MOVIE_COLS
   const [sort, setSort] = useState('size')
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const [q, setQ] = useState('')
@@ -104,6 +106,7 @@ export default function MediaTable({ params, cols = MOVIE_COLS }: { params: Reco
     () => api.get<{ total: number; items: Media[]; counts?: MediaCounts }>(`/api/media?${qs}`),
     10000,
     [qs.toString()],
+    result => { if (offset && offset >= result.total) setOffset(0) },
   )
 
   const toggleSort = (s?: string) => {
@@ -122,7 +125,6 @@ export default function MediaTable({ params, cols = MOVIE_COLS }: { params: Reco
   const items = data?.items ?? []
   const total = data?.total ?? 0
   const counts = data?.counts
-  useEffect(() => { if (data && offset && offset >= data.total) setOffset(0) }, [data, offset])  // the list became shorter
   const all = items.length > 0 && items.every(m => sel.has(m.id))
   const detailMedia = detailId != null ? items.find(m => m.id === detailId) ?? null : null
   const chosen = items.filter(m => sel.has(m.id))

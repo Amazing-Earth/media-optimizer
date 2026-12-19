@@ -10,7 +10,7 @@
   <a href="https://github.com/Amazing-Earth"><img src="https://img.shields.io/badge/By-Amazing--Earth-F59E0B?style=for-the-badge&labelColor=0b0f19" alt="By Amazing-Earth" /></a>
   <img src="https://img.shields.io/badge/Windows-11-22D3EE?style=for-the-badge&labelColor=0b0f19" alt="Windows 11" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-GPL--3.0-8B5CF6?style=for-the-badge&labelColor=0b0f19" alt="Licence: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/Status-0.1.7.1-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.1" />
+  <img src="https://img.shields.io/badge/Status-0.1.7.4-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.4" />
 </p>
 
 **Make your movie and TV library smaller, without losing Dolby Vision, HDR10+ or your originals.**
@@ -18,8 +18,8 @@
 A free Windows app that shows which videos waste the most space, converts them with your graphics card or processor, and checks every result. Nothing is replaced until you approve it.
 
 <p align="center">
-  <a href="https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7.1/MediaOptimizer-0.1.7.1-setup.exe"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
-  <sub>Version 0.1.7.1 for Windows 11 · you don't need Node or Python · <a href="#install">how to install</a></sub>
+  <a href="https://github.com/Amazing-Earth/media-optimizer/releases"><img src="docs/images/readme/download.svg" width="340" alt="Download for Windows" /></a><br />
+  <sub>Windows 11 · check the version on the releases page · <a href="#install">how to install</a></sub>
 </p>
 
 ![The queue: one movie converting, with the time of each step and live graphs of the computer](docs/images/readme/queue.png)
@@ -38,13 +38,14 @@ Both on an RTX 4090, with the sound and subtitles kept. How much you save depend
 1. **Scan.** Choose your folders. The app reads each video and lists what converting would save.
 2. **Convert.** Tick the videos, choose the quality and the format. They are converted one after another.
 3. **Check.** The app compares each new file with the original: length, picture size, HDR, sound and subtitles. It also plays the whole file through once to find damage.
-4. **Approve.** Play both files, then approve or reject. Rejecting deletes the new file and leaves your original alone.
+4. **Approve.** Play both files, then approve or reject. Rejecting deletes the new file only if it still matches the verified copy. Older jobs without a saved content check can be dismissed with both files kept.
 
 ## Your originals are safe
 
 - **You decide.** By default nothing is replaced until you approve it.
 - **Approving deletes the original.** That frees the space at once. If you would rather have a way back, switch on the recovery folder in Settings: approved originals then stay there until you delete them.
-- **Power cuts are covered.** Every replacement is written down step by step, so the app can finish or undo it after a crash.
+- **Content checks.** The app compares the staged and installed files with a SHA-256 digest saved at verification.
+- **Interrupted replacements.** If a drive is unavailable or the result is uncertain, the app keeps its recovery record. Check History and Events before retrying.
 - **It stays on your PC.** The app runs on your computer, only listens there, and uploads no videos.
 
 > [!WARNING]
@@ -86,11 +87,11 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 
 ## Install
 
-1. [Download the setup](https://github.com/Amazing-Earth/media-optimizer/releases/download/0.1.7.1/MediaOptimizer-0.1.7.1-setup.exe) and run it. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
+1. Use `MediaOptimizer-0.1.7.4-setup.exe` from your local build or [check published versions](https://github.com/Amazing-Earth/media-optimizer/releases). See the [change log](CHANGELOG.md) for safety changes and upgrade advice. Run the setup. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
 2. Windows may warn about an unknown publisher, because the setup is not signed yet. Choose **More info**, then **Run anyway**.
 3. Open **Media Optimizer** from the Start menu and choose your folders.
 
-The green **Code** button above gives you the source code, not the app. Other versions are under [Releases](../../releases).
+The green **Code** button above gives you the source code, not the app. Other versions are under [Releases](https://github.com/Amazing-Earth/media-optimizer/releases).
 
 You need Windows 11. An NVIDIA graphics card is optional but much faster. More help, also for folders on a server: [docs/INSTALL.md](docs/INSTALL.md).
 

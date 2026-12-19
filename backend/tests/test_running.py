@@ -180,7 +180,7 @@ def test_data_folder_rights(tmp_path, monkeypatch):
     user = os.environ["USERNAME"].lower()
     assert re.search(re.escape(user) + r":.*\(M\)", rights.lower().replace("(m)", "(M)"))
     assert "MediaOptimizer:" in rights or service._service_sid() in rights
-    assert re.search(r"(S-1-5-32-545|Users):.*\(RX\)", rights)
+    assert not re.search(r"(S-1-5-32-545|Users):.*\(RX\)", rights)
 
 
 @windows
@@ -226,8 +226,8 @@ def test_changing_from_the_icon(monkeypatch, tmp_path, service_now, allowed):
     monkeypatch.setattr(tray, "_as_administrator", lambda a: seen.append(a) or allowed)
     monkeypatch.setattr(tray, "start_with_windows", lambda on: seen.append(f"startup {on}"))
     t._change_mode()
-    expected = {(False, True): ["stop", "paths", "mode service", "startup False"],
-                (False, False): ["stop", "paths", "mode service", "start", "Nothing was changed."],
+    expected = {(False, True): ["stop", "mode service", "startup False"],
+                (False, False): ["stop", "mode service", "start", "Nothing was changed."],
                 (True, True): ["stop", "mode signin", "startup True", "start"],
                 (True, False): ["stop", "mode signin", "Nothing was changed."]}
     assert seen == expected[service_now, allowed]

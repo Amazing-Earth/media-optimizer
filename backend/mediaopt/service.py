@@ -104,17 +104,23 @@ def _people() -> set[str]:
     session = win32ts.ProcessIdToSessionId(os.getpid())
     name, domain = (win32ts.WTSQuerySessionInformation(here, session, x)
                     for x in (win32ts.WTSUserName, win32ts.WTSDomainName))
-    return {win32api.GetUserNameEx(win32api.NameSamCompatible), *([f"{domain}\\{name}"] if name else [])}
+    users = {win32api.GetUserNameEx(win32api.NameSamCompatible)}
+    if name:
+        users.add(f"{domain}\\{name}" if domain else name)
+    return users
 
 
 def _protect_data_folder() -> None:
-    """Everyone may read; only administrators, the service and the installing user may change files."""
+    """Keep explicit grants for custom service identities and remove legacy broad read access."""
     settings = Settings()
     settings.ensure_dirs()
-    subprocess.run(["icacls", str(settings.data_dir), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F",
-                    "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", f"*{_service_sid()}:(OI)(CI)M",
-                    *(f"{user}:(OI)(CI)M" for user in sorted(_people()))],
-                   check=True, capture_output=True, creationflags=0x08000000)
+    tool = os.path.join(win32api.GetSystemDirectory(), "icacls.exe")
+    def apply(*args):
+        subprocess.run([tool, str(settings.data_dir), *args, "/L"], check=True, capture_output=True,
+                       creationflags=0x08000000)
+    apply("/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+          f"*{_service_sid()}:(OI)(CI)M", *(f"{user}:(OI)(CI)M" for user in sorted(_people())))
+    apply("/remove:g", "*S-1-5-32-545", "/T")
 
 
 def _install(scm, handle) -> None:
@@ -158,6 +164,20 @@ def change_mode(mode: str) -> None:
         sys.exit("usage: MediaOptimizer mode service|signin")
     if mode == "service":
         command("install")
+        from . import folders, movein
+        from .db import Database
+        settings = Settings()
+        pending = settings.data_dir / "service-drives"
+        if pending.is_dir() and settings.db_path.exists():
+            if any((settings.data_dir / "journal").glob("*.json")):
+                raise RuntimeError("finish pending recovery before switching to the service")
+            db = Database(settings.db_path)
+            try:
+                drives = folders.mapped_drives(pending)
+                movein.use_network_paths(db, drives)
+                folders.save_drives(settings.data_dir, drives)
+            finally:
+                db.close()
         command("start")
     else:
         command("remove")

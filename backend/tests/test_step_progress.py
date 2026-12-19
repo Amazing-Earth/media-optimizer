@@ -2,6 +2,7 @@
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from conftest import HAVE_ENGINES
@@ -64,20 +65,48 @@ def test_cancelling_a_copy_leaves_nothing_behind(tmp_path, small_chunks):
 
 
 def test_original_moved_to_another_drive(tmp_path, small_chunks, monkeypatch):
+    publish = replace.publish
+
     def other_drive(src, dst):
-        raise OSError("not the same device")
-    monkeypatch.setattr(replace.os, "rename", other_drive)
+        if Path(src).parent != Path(dst).parent:
+            raise OSError("not the same device")
+        assert Path(src).suffix == ".partial" and not Path(dst).exists()
+        publish(src, dst)
+
+    monkeypatch.setattr(replace, "publish", other_drive)
     r, seen = replace.Replacer(tmp_path / "journal"), Seen()
     original, out = tmp_path / "lib" / "a.mkv", tmp_path / "work" / "a.mkv"
     for p in (original, out):
         p.parent.mkdir()
         p.write_bytes(os.urandom(5000))
+    before = original.read_bytes()
     st = original.stat()
     r.replace(1, str(original), str(out), "auto_recovery", st.st_size, st.st_mtime_ns, str(tmp_path / "kept"),
               progress=seen)
+    [kept] = (tmp_path / "kept").iterdir()
+    assert kept.read_bytes() == before and kept.suffix != ".partial"
     labels = list(dict.fromkeys(c[2].split(":")[0] for c in seen.calls))
     assert labels == ["Copying the new file into place", "Checking the copy",
                       "Copying the original to the recovery folder"]
+
+
+def test_failed_recovery_publication_preserves_backup(tmp_path, monkeypatch):
+    backup = tmp_path / "original.mediaopt-original"
+    kept = tmp_path / "kept" / "original.mkv"
+    kept.parent.mkdir()
+    backup.write_bytes(b"verified original")
+
+    def fail(src, dst):
+        if Path(src) == backup:
+            raise OSError("not the same device")
+        assert Path(src).parent == kept.parent and Path(src).read_bytes() == backup.read_bytes()
+        raise PermissionError("recovery folder locked")
+
+    monkeypatch.setattr(replace, "publish", fail)
+    with pytest.raises(PermissionError, match="recovery folder locked"):
+        replace.verified_move(str(backup), str(kept))
+    assert backup.read_bytes() == b"verified original"
+    assert not list(kept.parent.iterdir())
 
 
 @pytest.mark.skipif(not HAVE_ENGINES, reason="engines not installed")

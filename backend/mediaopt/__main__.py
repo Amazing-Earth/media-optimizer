@@ -59,10 +59,13 @@ def _end_children_with_us() -> None:
 
 
 def make_server(settings: Settings) -> uvicorn.Server:
+    if settings.host.lower() not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("Refusing to listen outside localhost. Use 127.0.0.1, localhost or ::1.")
     if sys.platform == "win32":
         _end_children_with_us()
     return uvicorn.Server(uvicorn.Config(create_app(settings), host=settings.host, port=settings.port,
-                                         log_level="info", access_log=False, timeout_graceful_shutdown=5))
+                                         log_level="info", proxy_headers=False, access_log=False,
+                                         timeout_graceful_shutdown=5))
 
 
 def _run_hidden() -> None:
@@ -107,10 +110,6 @@ def main() -> None:
         os.environ.pop("MEDIAOPT_PORT", None)  # the old starter asked for its own address
         return os.startfile(icon)
     settings = Settings()
-    local = settings.host in ("127.0.0.1", "localhost", "::1")
-    if not local and os.environ.get("MEDIAOPT_ALLOW_REMOTE") != "1":
-        sys.exit("Refusing to listen on a non-local address without authentication. "
-                 "Set MEDIAOPT_ALLOW_REMOTE=1 to override (see docs/SECURITY.md).")
     print(f"Media Optimizer on http://{settings.host}:{settings.port}  (data: {settings.data_dir})")
     make_server(settings).run()
 

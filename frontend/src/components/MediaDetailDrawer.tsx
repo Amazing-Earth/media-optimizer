@@ -6,8 +6,9 @@ import {
 } from '../api'
 import FindSubtitles from './FindSubtitles'
 import { convertedText } from './QueueVideos'
-import { MEANING, MediaStatus, SUB_STATUS_LABEL } from './Status'
+import { MediaStatus } from './Status'
 import { Badge, Button, ErrorNote } from './ui'
+import { MEANING, SUB_STATUS_LABEL } from './statusLabels'
 
 const TEXT_SUBS = new Set(['subrip', 'srt', 'mov_text', 'webvtt', 'text'])
 const STYLED_SUBS = new Set(['ass', 'ssa'])

@@ -4,7 +4,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { api, bytes, type Library, type Profile, type SystemStatus } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
 import FolderPicker from '../components/FolderPicker'
-import { Bar, Button, Card, Empty, ErrorNote, Page, usePoll } from '../components/ui'
+import { Bar, Button, Card, Empty, ErrorNote, Page } from '../components/ui'
+import { usePoll } from '../components/hooks'
 
 type Scan = { library_id: number; running: boolean; paused: boolean; found: number; probed: number; cached: number; errors: number; current: string | null }
 

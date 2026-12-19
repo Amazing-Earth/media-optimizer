@@ -1,12 +1,7 @@
 import { Check, FastForward } from 'lucide-react'
 import { api, type Job } from '../api'
 import { Bar, Busy, Button } from './ui'
-
-export const left = (s: number | null) => {
-  if (s == null) return ''
-  const h = Math.floor(s / 3600), m = Math.ceil((s % 3600) / 60)
-  return `about ${h ? `${h} h ${m} min` : m > 1 ? `${m} min` : 'a minute'} left`
-}
+import { left } from './progressText'
 
 const NAMES = { prepare: 'Prepare', subtitles: 'Check subtitles', convert: 'Convert', verify: 'Verify', save: 'Save' }
 const clock = (s: number) => {

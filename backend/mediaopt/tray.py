@@ -37,6 +37,8 @@ from win32com.shell import shell, shellcon
 
 from .config import Settings
 
+_local_open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
 TITLE = "Media Optimizer"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # Task Manager's switch
@@ -85,7 +87,7 @@ class Runner:
     def status(self) -> dict | None:
         """What the app says about itself, or None if it does not answer."""
         try:
-            with urllib.request.urlopen(f"{self.url}/api/system/status", timeout=10) as r:
+            with _local_open(f"{self.url}/api/system/status", timeout=10) as r:
                 s = json.load(r)
             return s if isinstance(s, dict) and "workers_running" in s else None
         except (OSError, ValueError):
@@ -93,7 +95,7 @@ class Runner:
 
     def pause(self, on: bool) -> None:
         request = urllib.request.Request(f"{self.url}/api/system/pause?paused={str(on).lower()}", method="POST")
-        urllib.request.urlopen(request, timeout=10).close()
+        _local_open(request, timeout=10).close()
 
     def start(self) -> None:
         self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -162,6 +164,7 @@ def _as_administrator(arguments: str) -> bool:
     try:
         started = shell.ShellExecuteEx(
             fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", nShow=win32con.SW_HIDE,
+            lpDirectory=str(Path(sys.executable).parent),
             lpFile=str(Path(sys.executable).with_name("MediaOptimizer.exe")), lpParameters=arguments)
     except pywintypes.error:
         return False  # "No" in the Windows question
@@ -304,7 +307,7 @@ class Tray:
 
     def _converting(self) -> bool:
         try:
-            with urllib.request.urlopen(f"{self.runner.url}/api/queue?status=preparing,converting,verifying,replacing",
+            with _local_open(f"{self.runner.url}/api/queue?status=preparing,converting,verifying,replacing",
                                         timeout=10) as r:
                 return bool(json.load(r))
         except (OSError, ValueError):
@@ -333,9 +336,25 @@ class Tray:
         self.busy = True
         self._refresh()
         self.runner.stop()
+        from . import folders
+        if to_service and any((self.settings.data_dir / "journal").glob("*.json")):
+            self.runner.start()
+            self.busy = False
+            self._refresh()
+            _tell("Resolve pending file recovery before switching to service mode.", win32con.MB_ICONWARNING)
+            return
+        # The elevated process consumes these hints only after Windows grants consent.
         if to_service:
-            write_network_paths(self.settings)
-        done = _as_administrator("mode service" if to_service else "mode signin")
+            pending = self.settings.data_dir / "service-drives"
+            pending.mkdir(exist_ok=True)
+            try:
+                folders.save_drives(pending, folders.my_drives())
+                done = _as_administrator("mode service")
+            finally:
+                (pending / folders.DRIVES_FILE).unlink(missing_ok=True)
+                pending.rmdir()
+        else:
+            done = _as_administrator("mode signin")
         if done and to_service:
             start_with_windows(False)
         else:
@@ -382,7 +401,7 @@ def write_network_paths(settings: Settings) -> None:
     if not drives:
         return
     folders.save_drives(settings.data_dir, drives)
-    if settings.db_path.exists():
+    if settings.db_path.exists() and not any((settings.data_dir / "journal").glob("*.json")):
         db = Database(settings.db_path)
         try:
             movein.use_network_paths(db, drives)

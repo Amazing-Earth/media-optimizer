@@ -221,7 +221,8 @@ def test_open_takes_jobs_not_paths(app_env, tmp_path, monkeypatch):
     url = "/api/jobs/1/open"
     assert client.post(url, json={"file": "original", "how": "folder"}).status_code == 200
     assert client.post(url, json={"file": "original", "how": "player"}).status_code == 200
-    assert ran == [f'explorer.exe /select,"{film}"', f'explorer.exe "{film}"']
+    explorer = os.path.join(os.environ.get("SystemRoot", "C:/Windows"), "explorer.exe")
+    assert ran == [f'"{explorer}" /select,"{film}"', f'"{explorer}" "{film}"']
     assert client.post(url, json={"file": "converted", "how": "folder"}).status_code == 404
     assert client.post("/api/jobs/9/open", json={"file": "original", "how": "folder"}).status_code == 404
     assert client.post(url, json={"file": "C:/Windows/notepad.exe", "how": "player"}).status_code == 422
@@ -252,7 +253,7 @@ def test_every_reason_has_a_kind():
 
 def test_every_kind_is_explained_on_the_pages():
     root = Path(__file__).parents[2]
-    page = (root / "frontend/src/components/Status.tsx").read_text(encoding="utf-8")
+    page = (root / "frontend/src/components/statusLabels.ts").read_text(encoding="utf-8")
     code = (root / "backend/mediaopt/rules.py").read_text(encoding="utf-8")
     kinds = set(re.findall(r'kind="(\w+)"|est, "(\w+)"', code))
     names = {a or b for a, b in kinds}

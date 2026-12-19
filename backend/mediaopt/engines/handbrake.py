@@ -250,8 +250,17 @@ def build_command(exe: str, source: str, output: str, profile: dict, encoder: st
     # Audio: keep every track; passthrough lossless/surround, fall back to the profile codec.
     cmd += _track_arguments(profile, info) if selective else ["--all-audio", "--aencoder", "copy"]
     cmd += _subtitle_arguments(profile, info) if pick_subtitles else ["--all-subtitles"]
-    cmd += ["--audio-copy-mask", "aac,ac3,eac3,truehd,dts,dtshd,mp3,flac,opus",
-            "--audio-fallback", profile.get("audio_fallback", "ac3")]
+    # MKV can carry multichannel PCM or FLAC losslessly. Do not implicitly downmix 7.1 to AC3.
+    mkv = profile.get("container", "av_mkv") == "av_mkv"
+    fallback = profile.get("audio_fallback", "ac3")
+    if info and any((a.channels or 0) > 6 and (a.codec.startswith("pcm_") or a.codec == "truehd")
+                    for a in info.audio):
+        if mkv:
+            fallback = "flac24"
+        elif profile.get("audio") != "convert_lossless":
+            raise ValueError("choose MKV or explicitly convert the audio to avoid a 7.1 channel downmix")
+    mask = "aac,ac3,eac3,truehd,dts,dtshd,mp3,flac,opus"
+    cmd += ["--audio-copy-mask", mask + (",pcm" if mkv else ""), "--audio-fallback", fallback]
     # Pass source track names through. Not --aname/--subname: those split on commas, so a comma in one
     # title shifts every later name. Automatic naming would label an unnamed 5.1 track "Stereo".
     cmd += ["--keep-aname", "--keep-subname", "--automatic-naming-behaviour", "off"]

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 
-from . import subfetch
+from . import secrets, subfetch
 from .db import Database
 from .providers.base import LoginFailed, NotConfigured, ProviderError, QuotaExhausted, best_first
 
@@ -90,7 +90,7 @@ class Bulk:
                     if n >= 50:
                         break
                 state["strikes"].pop(s.id, None)
-            except (ProviderError, OSError) as e:
+            except (ProviderError, OSError, secrets.SecretStoreError) as e:
                 problems.append(f"{s.name}: {e}")
                 state["strikes"][s.id] = state["strikes"].get(s.id, 0) + 1
                 if isinstance(e, QuotaExhausted | LoginFailed | NotConfigured) or state["strikes"][s.id] >= STRIKES:

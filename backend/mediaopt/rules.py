@@ -65,6 +65,7 @@ def estimate_size(media: dict, profile: dict) -> int | None:
         + sum(converted_bps(profile, audio[c.index].channels) for c in kept if c.convert)
     total_bps = media.get("bitrate") or int(size * 8 / dur)
     src_video_bps = max(total_bps - a_bps, int(total_bps * 0.3))
+    fps = fps if 0 < fps <= 240 else 24.0
     target_video_bps = profile_bps = w * h * fps * profile.get("bpp", 0.042)
     efficient = (media.get("video_codec") or "").lower() in _EFFICIENT
     if efficient:
@@ -89,6 +90,8 @@ def evaluate(media: dict, library: dict, profile: dict, ending: str = converted.
     if (media.get("hdr") or "").startswith("DV"):
         # Judged as if a graphics card converts it, which can keep less than the processor can.
         encoder = {"hevc": "nvenc_h265_10bit"}.get(profile.get("codec"), "nvenc_av1_10bit")
+        if library.get("hardware") == "cpu" or profile.get("encoder") == "cpu":
+            encoder = profile.get("cpu_encoder", "x265_10bit")
         if media["hdr"] == "DV":
             why = "the video has no normal HDR picture"
         elif profile.get("keep_dynamic_hdr", True):

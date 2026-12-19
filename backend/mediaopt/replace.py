@@ -10,12 +10,11 @@ Never assumes cross-drive or network moves are atomic. The sequence is:
                 rename, not a copy), then rename staged -> final name.
 4. ``finalised`` depending on the protection mode, move the backup to the
                 recovery folder (verified copy) or delete it. It is deleted only
-                while the new file is in place with the size it should have.
+                after the final file matches the digest recorded at verification.
 
 Each step is written to a JSON journal *before* it runs. On startup,
 ``recover_all`` rolls any unfinished journal back (before the swap) or
-forward (after the swap), so a crash or power cut never leaves the user
-without a working file.
+forward (after the swap), or leaves ambiguous cases journalled for another attempt.
 
 Hardlinks: we always create a new file and rename over the path; the old inode
 (and any other hardlink, such as a seeding torrent) is left untouched.
@@ -34,6 +33,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import paths
 from .converted import DEFAULT_SUFFIX
 
 CHUNK = 8 * 1024 * 1024
@@ -63,6 +63,38 @@ class Journal:
     step: str = "started"
     started: float = 0.0
     output_size: int | None = None  # None: written by an older version
+    digest: str | None = None
+    kept: str | None = None
+    linked: bool = False
+    library_root: str | None = None
+    subtitle_id: int | None = None
+
+
+Commit = Callable[[Journal, dict], None]
+
+
+def _present(path: str) -> bool:
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        os.stat(Path(path).parent)  # fail closed if the directory itself has disappeared
+        return False
+    return True
+
+
+def _beside(j: Journal) -> bool:
+    return os.path.normcase(os.path.dirname(j.output)) == os.path.normcase(os.path.dirname(j.staged))
+
+
+def _source_matches(st: os.stat_result, j: Journal) -> bool:
+    return st.st_size == j.source_size and st.st_mtime_ns == j.source_mtime_ns
+
+
+def _check_final(j: Journal) -> None:
+    if j.output_size not in (None, os.path.getsize(j.final)):
+        raise ReplaceError(f"the new file is not complete at {j.final}")
+    if j.digest and sha256_file(j.final) != j.digest:
+        raise ReplaceError(f"the new file failed its final content check at {j.final}")
 
 
 # Told how far it is: the part done (0-1), the seconds left if known, and a short line of text.
@@ -94,7 +126,7 @@ class _Meter:
 
 def _sha256_copy(src: str, dst: str, meter: _Meter) -> str:
     h = hashlib.sha256()
-    with open(src, "rb") as fi, open(dst, "wb") as fo:
+    with open(src, "rb") as fi, open(dst, "xb") as fo:
         while True:
             b = fi.read(CHUNK)
             if not b:
@@ -120,7 +152,7 @@ def sha256_file(path: str, meter: _Meter | None = None) -> str:
     return h.hexdigest()
 
 
-def verified_copy(src: str, dst: str, progress: Progress | None = None, what: str = "the new file into place") -> None:
+def verified_copy(src: str, dst: str, progress: Progress | None = None, what: str = "the new file into place") -> str:
     """Copy and prove the destination is byte-identical."""
     meter = _Meter(os.path.getsize(src), progress, what)
     digest = _sha256_copy(src, dst, meter)
@@ -130,6 +162,26 @@ def verified_copy(src: str, dst: str, progress: Progress | None = None, what: st
             os.remove(dst)
         finally:
             raise ReplaceError(f"verification of copied file failed: {dst}")
+    return digest
+
+
+def publish(src: str, dst: str) -> None:
+    """Publish a complete file without overwriting a concurrent arrival."""
+    if os.name == "nt":
+        os.rename(src, dst)
+    else:
+        os.link(src, dst)
+        os.unlink(src)
+
+
+def _guard(j: Journal) -> None:
+    if not j.library_root:
+        return
+    for path in (j.original, j.final, j.backup, j.staged):
+        if not paths.is_within(path, j.library_root):
+            raise ReplaceError(f"replacement path outside the library: {path}")
+    if _beside(j) and not paths.is_within(j.output, j.library_root):
+        raise ReplaceError("waiting file outside the library")
 
 
 def verified_move(src: str, dst: str, progress: Progress | None = None, what: str = "the file") -> None:
@@ -137,11 +189,17 @@ def verified_move(src: str, dst: str, progress: Progress | None = None, what: st
     if os.path.exists(dst):
         raise FileExistsError(dst)
     try:
-        os.rename(src, dst)  # same volume: atomic rename
+        publish(src, dst)  # same volume
         return
     except OSError:
         pass  # different volume or share: fall back to verified copy
-    verified_copy(src, dst, progress, what)
+    partial = f"{dst}.{uuid.uuid4().hex}.partial"
+    try:
+        verified_copy(src, partial, progress, what)
+        publish(partial, dst)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
     os.remove(src)
 
 
@@ -153,7 +211,10 @@ class Replacer:
     def _write(self, j: Journal) -> None:
         p = self.journal_dir / f"{j.id}.json"
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(j)), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as stream:
+            json.dump(asdict(j), stream)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(tmp, p)
 
     def _step(self, j: Journal, step: str) -> None:
@@ -170,108 +231,180 @@ class Replacer:
 
     def replace(self, job_id: int, original: str, output: str, mode: str,
                 source_size: int, source_mtime_ns: int, recovery_dir: str | None = None,
-                library_root: str | None = None, progress: Progress | None = None) -> dict:
+                library_root: str | None = None, progress: Progress | None = None,
+                expected_digest: str | None = None, on_commit: Commit | None = None,
+                subtitle_id: int | None = None) -> dict:
         if mode not in ("auto_recovery", "auto_replace", "manual_approval"):
             raise ReplaceError(f"mode {mode} does not replace originals")
+        if library_root:
+            paths.ensure_within(original, library_root)
         orig = Path(original)
         final = str(orig.with_suffix(Path(output).suffix))
+        if os.path.normcase(final) == os.path.normcase(original):
+            final = original
+        if os.path.normcase(output) in (os.path.normcase(original), os.path.normcase(final)):
+            raise ReplaceError("the converted file must have its own path")
+        if final != original and _present(final):
+            raise ReplaceError(f"a different file already exists at {final}")
+        # Never reuse a backup left by this or an older version, even after a lost journal.
+        for name in os.listdir(orig.parent):
+            if name.casefold().startswith(f".{orig.name}.".casefold()) and name.endswith("mediaopt-original"):
+                raise ReplaceError(f"check the existing original backup before retrying: {orig.parent / name}")
+        if not recovery_dir and library_root:
+            rel = Path(os.path.relpath(orig, library_root))
+            recovery_dir = str(Path(library_root) / ".mediaopt-recovery" / rel.parent)
+        token = uuid.uuid4().hex
         j = Journal(
-            id=uuid.uuid4().hex, job_id=job_id, original=original, output=output,
-            staged=self.hidden(final, "staged"), backup=self.hidden(original, "original"),
+            subtitle_id=subtitle_id,
+            id=token, job_id=job_id, original=original, output=output, library_root=library_root,
+            staged=self.hidden(f"{final}.{token}", "staged"), backup=self.hidden(f"{original}.{token}", "original"),
             final=final, mode=mode, recovery_dir=recovery_dir,
             source_size=source_size, source_mtime_ns=source_mtime_ns, started=time.time(),
-            output_size=os.path.getsize(output),
+            output_size=os.path.getsize(output), digest=expected_digest or sha256_file(output),
         )
-        if final != original and os.path.exists(final):
-            raise ReplaceError(f"a different file already exists at {final}")
+        _guard(j)
         self._write(j)
         try:
-            # 1. staged next to the original: a rename if it is there already, else a verified copy
-            if os.path.normcase(os.path.dirname(output)) == os.path.normcase(os.path.dirname(j.staged)):
+            if _beside(j):
                 os.rename(output, j.staged)
+                staged_digest = sha256_file(j.staged)
             else:
-                verified_copy(output, j.staged, progress)
+                staged_digest = verified_copy(output, j.staged, progress)
+            if staged_digest != j.digest:
+                raise ReplaceError(f"the converted file changed after it was checked: {output}")
             self._step(j, "staged")
-            # 2. original unchanged?
             st = os.stat(original)
-            if st.st_size != source_size or st.st_mtime_ns != source_mtime_ns:
+            if not _source_matches(st, j):
                 raise SourceChanged("original changed during processing; replacement cancelled")
-            self._step(j, "checked")
-            # 3. swap (renames within one folder)
+            j.linked = st.st_nlink > 1
             self._step(j, "swapping")
+            _guard(j)
             os.replace(original, j.backup)
+            if _present(final):
+                raise ReplaceError(f"a different file appeared at {final}")
             os.replace(j.staged, final)
-            if os.path.getsize(final) != j.output_size:
-                raise ReplaceError(f"the new file is not complete at {final}")
+            _check_final(j)
             self._step(j, "swapped")
         except BaseException:
             self._rollback(j)
             raise
-        result = self._finalise(j, library_root, progress)
-        return result
+        return self._finalise(j, progress, on_commit)
 
-    def _finalise(self, j: Journal, library_root: str | None = None, progress: Progress | None = None) -> dict:
-        kept = None
-        if os.path.exists(j.backup):
-            complete = os.path.exists(j.final) and j.output_size in (None, os.path.getsize(j.final))
-            if j.mode == "auto_replace" and complete:
-                if not _delete(j.backup):  # the journal stays, so the next start tries again
-                    return {"final": j.final, "recovery_copy": None, "not_deleted": j.backup}
+    def _finalise(self, j: Journal, progress: Progress | None, on_commit: Commit | None) -> dict:
+        # On replay _check_final has just re-read the file. A legacy journal
+        # lacks a trusted digest, so always retain its original.
+        _guard(j)
+        result = {"final": j.final, "recovery_copy": j.kept}
+        if _present(j.backup):
+            st = os.stat(j.backup)
+            if not _source_matches(st, j):
+                raise ReplaceError(f"the backup changed; inspect {j.backup}")
+            j.linked = j.linked or st.st_nlink > 1
+            if j.mode == "auto_replace" and j.digest:
+                self._step(j, "deleting")
+                if not _delete(j.backup):
+                    result["not_deleted"] = j.backup
+                    if on_commit:
+                        on_commit(j, result)
+                    return result
             else:
                 rdir = Path(j.recovery_dir or Path(j.original).parent / ".mediaopt-recovery")
-                if library_root and not j.recovery_dir:
-                    rel = os.path.relpath(j.original, library_root)
-                    rdir = Path(library_root) / ".mediaopt-recovery" / Path(rel).parent
                 rdir.mkdir(parents=True, exist_ok=True)
-                kept = str(rdir / f"{time.strftime('%Y%m%d-%H%M%S')}-{Path(j.original).name}")
-                verified_move(j.backup, kept, progress, "the original to the recovery folder")
+                if not j.kept:
+                    j.kept = str(rdir / f"{time.strftime('%Y%m%d-%H%M%S')}-{j.id[:8]}-{Path(j.original).name}")
+                    self._step(j, "keeping")
+                if _present(j.kept):
+                    if sha256_file(j.kept) != sha256_file(j.backup):
+                        raise ReplaceError(f"check the incomplete recovery copy at {j.kept}")
+                    os.remove(j.backup)
+                else:
+                    verified_move(j.backup, j.kept, progress, "the original to the recovery folder")
+                result["recovery_copy"] = j.kept
+        elif j.kept:
+            if os.stat(j.kept).st_size != j.source_size:
+                raise ReplaceError(f"check the recovery copy at {j.kept}")
+        elif j.step not in ("deleting", "finalised"):
+            raise ReplaceError(f"original backup not found at {j.backup}")
         self._step(j, "finalised")
-        Path(j.output).unlink(missing_ok=True)
+        if on_commit:
+            on_commit(j, result)
+        # Never remove a new file which has appeared under a former review name.
+        if not _beside(j) and j.digest:
+            with contextlib.suppress(OSError):
+                if sha256_file(j.output) == j.digest:
+                    os.remove(j.output)
         self._done(j)
-        return {"final": j.final, "recovery_copy": kept}
+        return result
 
     def _rollback(self, j: Journal) -> None:
-        # Restore original if it was moved aside, and drop the staged copy.
-        if not os.path.exists(j.original) and os.path.exists(j.backup):
-            if os.path.exists(j.final) and j.final != j.original:
-                os.remove(j.final)
-            os.replace(j.backup, j.original)
-        if os.path.exists(j.staged):
-            if os.path.exists(j.output):
-                os.remove(j.staged)
-            else:  # it was renamed, not copied
+        _guard(j)
+        # Check the directory independently. A missing share can make *all*
+        # individual path lookups report "file not found".
+        os.stat(Path(j.original).parent)
+        if _present(j.backup):
+            if not _source_matches(os.stat(j.backup), j):
+                raise ReplaceError(f"check the backup at {j.backup}")
+            if _present(j.final):
+                if _present(j.staged) or (j.final != j.original and _present(j.original)):
+                    raise ReplaceError(f"conflicting files at {j.final} and {j.backup}")
+                # Also works when original and final are the very same MKV path.
+                os.rename(j.final, j.staged)
+            if _present(j.original):
+                raise ReplaceError(f"cannot restore over another file at {j.original}")
+            os.rename(j.backup, j.original)
+        st = os.stat(j.original)
+        if j.step in ("swapping", "swapped") and not _source_matches(st, j):
+            raise ReplaceError(f"cannot confirm the original at {j.original}")
+        if _present(j.staged):
+            if _beside(j) and not _present(j.output):
                 os.rename(j.staged, j.output)
+            elif not _beside(j) and _present(j.output):
+                os.remove(j.staged)
+            else:
+                raise ReplaceError(f"check the staged file at {j.staged}")
         self._done(j)
 
-    def _finish_later(self, j: Journal, actions: list[dict]) -> None:
-        # Without a job id: the job was finished before, only its original was still in use.
-        left = self._finalise(j).get("not_deleted")
-        actions.append({"action": f"the old original cannot be deleted yet: {left}"} if left else
-                       {"job_id": j.job_id, "action": "rolled forward"})
+    def pending(self, job_id: int) -> Journal | None:
+        for p in self.journal_dir.glob("*.json"):
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                journal = Journal(**json.loads(p.read_text(encoding="utf-8")))
+                if journal.job_id == job_id:
+                    return journal
+        return None
 
-    def recover_all(self) -> list[dict]:
-        """Resolve journals left by a crash. Returns what was done for the event log."""
+    def recover_all(self, on_commit: Commit | None = None,
+                    before_recover: Callable[[Journal], None] | None = None) -> list[dict]:
+        """One unavailable drive must not stop recovery of unrelated jobs."""
         actions = []
         for p in sorted(self.journal_dir.glob("*.json")):
             try:
                 j = Journal(**json.loads(p.read_text(encoding="utf-8")))
-            except (ValueError, TypeError):
+                if j.id != p.stem:
+                    raise ValueError("journal id mismatch")
+            except (OSError, ValueError, TypeError):
                 actions.append({"journal": p.name, "action": "unreadable journal left in place"})
                 continue
-            if j.step in ("swapped", "finalised"):
-                self._finish_later(j, actions)
-            elif j.step == "swapping":
-                # Crash between the two renames: if staged still exists the swap did not
-                # complete; restore the original.
-                if os.path.exists(j.staged) or not os.path.exists(j.final):
+            try:
+                if before_recover:
+                    before_recover(j)
+                _guard(j)
+                os.stat(Path(j.original).parent)
+                forward = j.step in ("swapped", "deleting", "keeping", "finalised")
+                if j.step == "swapping" and not _present(j.staged):
+                    forward = _present(j.backup) and _present(j.final)
+                if forward and j.step == "swapped" and not _present(j.final) and _present(j.backup):
+                    forward = False
+                if forward:
+                    _check_final(j)
+                    left = self._finalise(j, None, on_commit).get("not_deleted")
+                    actions.append({"action": f"the old original cannot be deleted yet: {left}"} if left else
+                                   {"job_id": j.job_id, "action": "rolled forward"})
+                else:
                     self._rollback(j)
                     actions.append({"job_id": j.job_id, "action": "rolled back"})
-                else:
-                    j.step = "swapped"
-                    self._finish_later(j, actions)
-            else:
-                self._rollback(j)
-                actions.append({"job_id": j.job_id, "action": "rolled back"})
+            except (OSError, ReplaceError) as e:
+                actions.append({"job_id": j.job_id, "action": "recovery deferred",
+                                "detail": f"{e}. Keep journal {p.name} and check {j.backup}"})
         return actions
 
 
@@ -292,7 +425,7 @@ def _delete(path: str, tries: int = 4) -> bool:
 
 
 def place_separate_output(original: str, output: str, ending: str = DEFAULT_SUFFIX,
-                          progress: Progress | None = None) -> str:
+                          progress: Progress | None = None, before_publish: Callable[[str], None] | None = None) -> str:
     """Separate-output mode: keep both files; the new one gets an ending such as " - converted"."""
     o = Path(original)
     dest = o.with_name(f"{o.stem}{ending}{Path(output).suffix}")
@@ -300,10 +433,12 @@ def place_separate_output(original: str, output: str, ending: str = DEFAULT_SUFF
     while dest.exists():
         dest = o.with_name(f"{o.stem}{ending}-{n}{Path(output).suffix}")
         n += 1
-    tmp = Replacer.hidden(str(dest), "staged")
+    tmp = Replacer.hidden(f"{dest}.{uuid.uuid4().hex}", "staged")
     try:
         verified_copy(output, tmp, progress)
-        os.replace(tmp, dest)
+        if before_publish:
+            before_publish(str(dest))
+        publish(tmp, str(dest))
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp)

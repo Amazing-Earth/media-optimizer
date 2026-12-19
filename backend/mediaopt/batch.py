@@ -18,7 +18,8 @@ _FIELDS = ("id", "title", "year", "series", "season", "episode", "path", "size_b
 # How the subtitles of media file {0} are stored: text if any are, otherwise picture or styled. NULL without subtitles.
 SUBS_KIND = ("(SELECT CASE WHEN SUM(s.codec IN ('subrip','srt','mov_text','webvtt','text')) > 0 THEN 'text' "
              "WHEN SUM(s.codec NOT IN ('ass','ssa')) > 0 THEN 'picture' WHEN COUNT(*) > 0 THEN 'styled' END "
-             "FROM subtitles s WHERE s.media_id={0})")
+             "FROM subtitles s WHERE s.media_id={0} "
+             "AND (s.kind='embedded' OR s.size_bytes IS NOT NULL OR s.origin IS NULL))")
 
 
 def plan(db: Database, profile_key: str | None = None, library_id: int | None = None) -> dict:
@@ -179,8 +180,21 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
         else:
             found = rules._tracks(m)[1]
             choice = tracks.subtitle_choice(subtitle_tracks, lib["subtitle_tracks"], mine, len(found))
+            # Preview the exact selection. Starting the job still requires separate confirmation.
+            if choice["mode"] == "choose":
+                choice = {**choice, "confirmed": True}
             kept, _ = tracks.decide_subtitles(prof, found, choice)
             reason = tracks.conflict({**prof, "subtitle_indexes": kept}, m["hdr"], found)
+        if not reason and m["hdr"] == "DV":
+            reason = "Dolby Vision without a standard HDR base cannot be converted safely"
+        selected = libs[lib["id"]]["encoder"]
+        if not reason and encoders and selected not in encoders:
+            reason = f"this HandBrake installation lacks {selected}"
+        if not reason and has_dynamic:
+            if handbrake.is_hardware(selected) and not dynamic_hdr.lost_because(
+                    prof, selected, m["video_codec"], m["width"], m["height"]):
+                if missing := dynamic_hdr.missing_tools():
+                    reason = "missing HDR tools: " + ", ".join(missing)
         if reason:
             blocked[reason] += 1
             continue

@@ -1,8 +1,6 @@
 """HTTP API and static web UI.
 
-Binds to 127.0.0.1 by default. Remote access and authentication are a
-planned setting (docs/SECURITY.md); until then the app refuses to start on a
-non-local address unless MEDIAOPT_ALLOW_REMOTE=1 is set explicitly.
+The server only listens on loopback. See docs/SECURITY.md for local access limits.
 """
 
 from __future__ import annotations
@@ -13,11 +11,12 @@ import json
 import os
 import re
 import subprocess
+import threading
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -32,6 +31,7 @@ from .. import (
     jobs,
     movein,
     opener,
+    pathmap,
     profiles,
     rules,
     scanner,
@@ -205,6 +205,7 @@ class MoveIn(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
+    pathmap.same_drives({**folders.my_drives(), **_drives(settings)})
     db = Database(settings.db_path)
     scan = scanner.Scanner(db, settings.ffprobe_path)
     pool = WorkerPool(db, settings.data_dir, settings.handbrake_path, settings.ffprobe_path, settings.ffmpeg_path)
@@ -230,6 +231,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pool.provider.close()
 
     app = FastAPI(title="Media Optimizer", version=__version__, lifespan=lifespan)
+    hardware_lock = threading.Lock()
+
+    @app.middleware("http")
+    async def local_request(request: Request, call_next):
+        # Native clients (including authenticated webhooks) do not send browser headers.
+        host = request.headers.get("host", "").lower()
+        allowed = {f"{name}:{settings.port}" for name in ("localhost", "127.0.0.1", "[::1]")}
+        if settings.port == 80:
+            allowed.update(("localhost", "127.0.0.1", "[::1]"))
+        if request.client and request.client.host == "testclient":
+            allowed.add("testserver")
+        if host not in allowed or len(request.headers.getlist("host")) != 1:
+            return JSONResponse({"detail": "unexpected local address"}, status_code=400)
+        origin = request.headers.get("origin")
+        site = request.headers.get("sec-fetch-site")
+        if (origin is not None and origin.lower() != f"http://{host}") or (
+                request.method not in ("HEAD", "GET", "OPTIONS") and site not in (None, "same-origin", "none")):
+            return JSONResponse({"detail": "open Media Optimizer directly on this computer"}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
     app.state.db, app.state.scanner, app.state.pool, app.state.settings = db, scan, pool, settings
     app.state.subs, app.state.watcher, app.state.integrations = subs, watch, hub
 
@@ -281,6 +303,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/system/hardware-test")
     def hardware_test(sample_media_id: int | None = None):
         """Try each graphics encoder on a short clip: one made for the purpose, or a given video."""
+        if not hardware_lock.acquire(blocking=False):
+            raise HTTPException(409, "a hardware test is already running")
+        try:
+            return run_hardware_test(sample_media_id)
+        finally:
+            hardware_lock.release()
+
+    def run_hardware_test(sample_media_id):
         hb = pool.hb or handbrake.detect(settings.handbrake_path, settings.data_dir)
         if not hb:
             raise HTTPException(400, "HandBrakeCLI not found")
@@ -354,7 +384,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, f"subtitle_vad must be one of {list(subsync.VADS)}")
         if key == "opensubtitles_max_candidates" and value.get("value") not in range(1, 11):
             raise HTTPException(400, "opensubtitles_max_candidates must be a whole number from 1 to 10")
-        if key == "watch_rescan_minutes" and value.get("value") not in range(1, 1441):
+        if key == "watch_rescan_minutes" and (type(value.get("value")) is not int or
+                                              value["value"] not in range(1, 1441)):
             raise HTTPException(400, "watch_rescan_minutes must be a whole number from 1 to 1440")
         _set(db, key, value.get("value"))
         if key in ("cpu_workers", "gpu_workers"):
@@ -377,7 +408,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"paused": pool.paused.is_set()}
 
     @app.get("/api/events")
-    def events(limit: int = 200):
+    def events(limit: int = Query(200, ge=1, le=2000)):
         return db.query("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
 
     # ---- libraries ------------------------------------------------------
@@ -404,7 +435,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, _no_folder(root, settings))
         if not os.access(root, os.R_OK):
             raise HTTPException(400, "folder is not readable by this service account")
-        for other in db.query("SELECT root_path FROM libraries"):
+        with db.tx():
+            return insert_library(body, root, mine)
+
+    def library_values(row):
+        for field in ("ignore_patterns", "subtitle_languages"):
+            row[field] = json.loads(row[field])
+        return row
+
+    def insert_library(body, root, mine):
+        for other in db.query("SELECT root_path, temp_path, recovery_path FROM libraries"):
+            if any(other[k] and _overlaps(root, other[k]) for k in ("temp_path", "recovery_path")):
+                raise HTTPException(409, "this folder overlaps a recovery or temporary folder")
             if _overlaps(folders.network_path(root, mine), folders.network_path(other["root_path"], mine)):
                 raise HTTPException(409, "This folder is already covered by a library, or contains one: "
                                          + other["root_path"])
@@ -417,7 +459,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cols = list(d)
         cur = db.execute(f"INSERT INTO libraries ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                          [d[c] for c in cols])
-        return db.one("SELECT * FROM libraries WHERE id=?", (cur.lastrowid,))
+        return library_values(db.one("SELECT * FROM libraries WHERE id=?", (cur.lastrowid,)))
 
     # POST, so that a page from another site cannot make this computer open a network path.
     @app.post("/api/folders")
@@ -436,12 +478,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.patch("/api/libraries/{lib_id}")
     def patch_library(lib_id: int, body: LibraryPatch):
+        with db.tx():
+            existing = db.one("SELECT * FROM libraries WHERE id=?", (lib_id,))
+            if not existing:
+                raise HTTPException(404, "library not found")
+            return update_library(lib_id, body, existing)
+
+    def update_library(lib_id, body, existing):
         d = {k: v for k, v in body.model_dump().items() if v is not None}
         if "profile" in d:
             _check_profile(db, d["profile"])
         if "name" in d and not d["name"].strip():
             raise HTTPException(400, "the library needs a name")
-        _check_own_folders(db, d, settings)
+        _check_own_folders(db, d, settings, current=existing["root_path"])
         if "ignore_patterns" in d:
             d["ignore_patterns"] = json.dumps(d["ignore_patterns"])
         if "subtitle_languages" in d:
@@ -453,19 +502,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 watch.rescan_soon(lib_id)
         if d:
             db.execute(f"UPDATE libraries SET {', '.join(f'{k}=?' for k in d)} WHERE id=?", [*d.values(), lib_id])
-        if "profile" in d:
-            scan.reapply_rules(d["profile"])
-        return db.one("SELECT * FROM libraries WHERE id=?", (lib_id,))
+        if d.keys() - {"name", "watch", "ignore_patterns", "subtitle_languages", "recovery_path", "temp_path"}:
+            scan.reapply_rules(d.get("profile", existing["profile"]))
+        return library_values(db.one("SELECT * FROM libraries WHERE id=?", (lib_id,)))
 
     @app.delete("/api/libraries/{lib_id}")
     def delete_library(lib_id: int):
         """Removes the library from the app only. Media files are never deleted."""
-        active = db.one("SELECT COUNT(*) n FROM jobs j JOIN media_files m ON m.id=j.media_id "
-                        "WHERE m.library_id=? AND j.status IN ('preparing','converting','verifying','replacing')",
-                        (lib_id,))
-        if active["n"]:
-            raise HTTPException(409, "library has running jobs")
-        db.execute("DELETE FROM libraries WHERE id=?", (lib_id,))
+        with scan._lock, db.tx():
+            if not db.one("SELECT id FROM libraries WHERE id=?", (lib_id,)):
+                raise HTTPException(404, "library not found")
+            if (lib_id in scan.states and scan.states[lib_id].running) or lib_id in scan.processing:
+                raise HTTPException(409, "wait for the library scan to finish")
+            if db.one("SELECT 1 FROM jobs j JOIN media_files m ON m.id=j.media_id WHERE m.library_id=? AND "
+                      "(j.status IN ('queued','preparing','converting','verifying','review_required','replacing') "
+                      "OR j.replacement_state IN ('deferred','pending'))", (lib_id,)) or db.one(
+                      "SELECT 1 FROM subtitles s JOIN media_files m ON m.id=s.media_id WHERE m.library_id=? AND "
+                      "s.status IN ('queued','syncing','applying','review_required','preparing')", (lib_id,)):
+                raise HTTPException(409, "resolve pending conversions, recoveries and subtitle jobs first")
+            db.execute("DELETE FROM libraries WHERE id=?", (lib_id,))
         return {"ok": True}
 
     @app.post("/api/libraries/{lib_id}/scan")
@@ -495,7 +550,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         codec: str | None = None, resolution: str | None = None, status: str | None = None,
         hdr: str | None = None, series: str | None = None, season: int | None = None,
         sort: str = "size", order: Literal["asc", "desc"] = "desc",
-        limit: int = Query(100, le=1000), offset: int = 0,
+        limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
     ):
         base_where, base_params = ["m.missing=0"], []
         for col, val in (("m.library_id", library_id), ("l.kind", kind), ("m.video_codec", codec),
@@ -616,11 +671,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if du and (du["total"], du["free"]) not in seen:
                 seen.add((du["total"], du["free"]))
                 disks.append({"path": r, **du})
-        rec = db.one("SELECT COALESCE(SUM(source_size - output_size),0) s, COUNT(*) n FROM jobs "
-                     "WHERE status='completed' AND message LIKE 'replaced%'")
+        rec = db.one("SELECT COALESCE(SUM(recovered_bytes),0) freed, "
+                     "COALESCE(SUM(source_size - output_size),0) saved, COUNT(*) n FROM jobs "
+                     "WHERE status='completed' AND replacement_state IS NOT NULL")
         s.update({
             "disks": disks,
-            "actual_recovered_bytes": rec["s"], "completed_jobs": rec["n"],
+            "actual_recovered_bytes": rec["freed"], "compression_savings_bytes": rec["saved"],
+            "completed_jobs": rec["n"],
             "failed_jobs": db.one("SELECT COUNT(*) n FROM jobs WHERE status='failed'")["n"],
             "largest": db.query("SELECT id, title, series, season, episode, size_bytes, resolution, video_codec "
                                 "FROM media_files WHERE missing=0 ORDER BY size_bytes DESC LIMIT 10"),
@@ -694,7 +751,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [{**j, "checking": j["id"] in pool.checking} for j in jobs.list_jobs(db, sts)]
 
     @app.get("/api/history")
-    def history(limit: int = 200):
+    def history(limit: int = Query(200, ge=1, le=2000)):
         return jobs.list_jobs(db, jobs.FINAL, limit)
 
     def _check_custom(p: custom_profiles.ProfileIn) -> None:
@@ -771,6 +828,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, "this job is not checking subtitles now")
         return {"ok": True}
 
+    @app.post("/api/jobs/{job_id}/resolve")
+    def resolve(job_id: int, inspected: bool = False):
+        if not inspected:
+            raise HTTPException(409, "check the original, converted file and backups first")
+        try:
+            pool.resolve_recovery(job_id)
+        except (OSError, ValueError, RuntimeError) as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True}
+
     @app.post("/api/jobs/{job_id}/retry")
     def retry(job_id: int):
         try:
@@ -784,7 +851,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.priority is not None:
             db.execute("UPDATE jobs SET priority=? WHERE id=?", (body.priority, job_id))
         else:
-            jobs.move(db, job_id, body.before_job_id)
+            try:
+                jobs.move(db, job_id, body.before_job_id)
+            except jobs.QueueError as e:
+                raise HTTPException(409, str(e)) from e
         return {"ok": True}
 
     @app.post("/api/jobs/{job_id}/approve")
@@ -798,22 +868,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             r = pool.finish_replacement(job_id, None if keep_original is None else
                                         "auto_recovery" if keep_original else "auto_replace")
         except Exception as e:
-            raise HTTPException(500, f"replacement failed; original kept: {e}") from e
+            if "no longer ready" in str(e):
+                raise HTTPException(409, str(e)) from e
+            raise HTTPException(500, f"replacement failed: {e}") from e
         return r
 
     @app.post("/api/jobs/{job_id}/reject")
     def reject(job_id: int):
-        j = db.one("SELECT status, output_path FROM jobs WHERE id=?", (job_id,))
-        if not j or j["status"] != "review_required":
+        if not pool.discard_review(job_id, "rejected"):
             raise HTTPException(409, "job is not awaiting approval")
-        if j["output_path"]:
-            Path(j["output_path"]).unlink(missing_ok=True)
-        jobs.set_status(db, job_id, "rejected", "rejected by user; original kept")
         return {"ok": True}
 
     # ---- subtitles ------------------------------------------------------
     @app.get("/api/subtitles")
-    def list_subtitles(status: str | None = None, limit: int = Query(500, le=2000)):
+    def list_subtitles(status: str | None = None, limit: int = Query(500, ge=1, le=2000)):
         return subs.with_progress(
             subtitles.list_subtitles(db, tuple(status.split(",")) if status else (), limit=limit))
 
@@ -975,7 +1043,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except LookupError as e:
             raise HTTPException(409, str(e)) from e
         except Exception as e:
-            raise HTTPException(500, f"could not apply the subtitle; original kept: {e}") from e
+            raise HTTPException(500, f"could not apply the subtitle: {e}") from e
+
+    @app.post("/api/subtitles/{sub_id}/retry")
+    def retry_subtitle(sub_id: int):
+        try:
+            subs.retry(sub_id)
+        except LookupError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True}
 
     @app.post("/api/subtitles/{sub_id}/reject")
     def reject_subtitle(sub_id: int):
@@ -1161,17 +1237,20 @@ def _track_choice(db: Database, body: EnqueueIn, ids: list[int]) -> dict | None:
     return {"mode": "choose", "keep": sorted(set(body.keep_tracks)), "confirmed": body.remove_last}
 
 
-def _check_own_folders(db: Database, d: dict, settings: Settings, new_root: str | None = None) -> None:
+def _check_own_folders(db: Database, d: dict, settings: Settings, new_root: str | None = None,
+                       current: str | None = None) -> None:
     from ..paths import is_within
     """The recovery and work folders get originals and unfinished files, so they must be clear, separate places."""
     roots = [r["root_path"] for r in db.query("SELECT root_path FROM libraries")] + ([new_root] if new_root else [])
     for key, name in (("recovery_path", "recovery"), ("temp_path", "temporary")):
         if not (d.get(key) or "").strip():
+            if key in d:
+                d[key] = ""
             continue
         path = folders.network_path(d[key].strip(), _drives(settings))
         if not os.path.isabs(path) or ".." in Path(path).parts:
             raise HTTPException(400, f"Enter the {name} folder as a full path, such as D:\\Folder.")
-        if any(is_within(root, path) for root in roots):
+        if any(is_within(root, path) or (root != (new_root or current) and is_within(path, root)) for root in roots):
             raise HTTPException(400, f"The {name} folder cannot be a library folder itself, or contain one.")
         d[key] = str(Path(path))
 

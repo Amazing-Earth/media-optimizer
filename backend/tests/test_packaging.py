@@ -62,7 +62,7 @@ def test_older_app_refuses_a_newer_database(tmp_path):
 
 def test_packaged_program_paths(tmp_path, monkeypatch):
     exe = tmp_path / "MediaOptimizer.exe"
-    tool = tmp_path / "tools" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    tool = tmp_path / "_internal" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     tool.parent.mkdir()
     tool.write_bytes(b"")
     monkeypatch.delenv("MEDIAOPT_WEB_DIR", raising=False)
@@ -96,7 +96,7 @@ def test_command_line():
 
 
 @pytest.mark.skipif(not shutil.which("powershell"), reason="Windows PowerShell only")
-def test_engine_setup_copies_this_users_programs(tmp_path):
+def test_engine_setup_rejects_user_path_programs(tmp_path):
     """Runs the real script with a PATH that has only stand-in programs, and no winget."""
     mine = tmp_path / "mine"
     mine.mkdir()
@@ -104,18 +104,13 @@ def test_engine_setup_copies_this_users_programs(tmp_path):
         (mine / f"{name}.exe").write_bytes(name.encode())
     script = (ROOT / "packaging" / "setup-engines.ps1").read_text(encoding="utf-8")
     # Pretend nothing is installed for all users, whatever this computer has.
-    script = script.replace("if (Test-Path -LiteralPath $file) { return $file }", "")
+    script = script.replace("$manager = Find-PackageManager", "$manager = $null")
+    script = script.replace("if (Find-ForAllUsers $_)", "if ($false)")
     (tmp_path / "s.ps1").write_text(script, encoding="utf-8")
     system = Path(os.environ["SystemRoot"]) / "System32"
     env = {**os.environ, "PATH": f"{mine};{system};{system / 'WindowsPowerShell' / 'v1.0'}"}
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tmp_path / "s.ps1"), "-ToolsDir",
            str(tmp_path / "my tools")]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert {f.name: f.read_bytes() for f in (tmp_path / "my tools").iterdir()} == {
-        "HandBrakeCLI.exe": b"HandBrakeCLI", "ffmpeg.exe": b"ffmpeg", "ffprobe.exe": b"ffprobe"}
-    assert subprocess.run(cmd, env=env, capture_output=True, text=True).stdout.count("found") == 2
-    (mine / "ffprobe.exe").unlink()
-    shutil.rmtree(tmp_path / "my tools")
-    r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    assert not (tmp_path / "my tools").exists()
     assert r.returncode == 1 and "Gyan.FFmpeg: could not be installed" in r.stdout

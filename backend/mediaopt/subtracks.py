@@ -68,11 +68,18 @@ def _is_copy(title: str | None) -> bool:
     return title == UNNAMED or (title or "").endswith((SUFFIX, DOWNLOADED))
 
 
+def _siblings(folder: str) -> list[str]:
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
+
+
 def _missing(video: str, info: MediaInfo, lib: dict) -> list[str]:
     present = [(None if _lang(s.language) == "und" else _lang(s.language),
                 s.forced or bool(re.search(r"\bforced\b", s.title or "", re.I)))
                for s in info.subtitles if s.codec in TEXT_CODECS]
-    present += [(lang, forced) for _, lang, forced in match_sidecars(video, os.listdir(os.path.dirname(video)))]
+    present += [(lang, forced) for _, lang, forced in match_sidecars(video, _siblings(os.path.dirname(video)))]
     return subfetch.missing_languages(lib, present)
 
 
@@ -93,9 +100,10 @@ def find_sources(video: str, info: MediaInfo, wanted: frozenset[str] = frozenset
         if skip(s.language) or kept is not None and i not in kept:
             continue
         label = f"track {i + 1} ({', '.join(x for x in (lang, s.title) if x)})"
-        out.append(_Source(Outcome(label, None if lang == "und" else lang, title), stream_index=i))
+        out.append(_Source(Outcome(label, None if lang == "und" else lang, title, forced=tracks_of.is_forced(s)),
+                           stream_index=i))
     folder = os.path.dirname(video)
-    for name, language, forced in match_sidecars(video, os.listdir(folder)):
+    for name, language, forced in match_sidecars(video, _siblings(folder)):
         path = os.path.join(folder, name)
         if os.path.normcase(path) in wanted and paths.is_within(path, folder):
             title = _synced_title(f"{subfetch.name_of(language)}{' forced' if forced else ''}" if language else None)
@@ -103,7 +111,7 @@ def find_sources(video: str, info: MediaInfo, wanted: frozenset[str] = frozenset
                 out.append(_Source(Outcome(name, language, title, forced=forced), path=path, wanted=True))
             continue
         if paths.is_within(path, folder) and not skip(language) and (_lang(language), UNNAMED) not in existing:
-            out.append(_Source(Outcome(name, language, _synced_title(None)), path=path))
+            out.append(_Source(Outcome(name, language, _synced_title(None), forced=forced), path=path))
     return out
 
 
@@ -263,7 +271,7 @@ def summary(video: str, info: MediaInfo, outcomes: list[Outcome]) -> str:
     several("failed", "could not be checked.", "could not be checked.")
     has_text = bool(own) or any(s.codec in TEXT_CODECS for s in info.subtitles)
     with contextlib.suppress(OSError):  # a shared folder may be gone for a moment
-        has_text = has_text or bool(match_sidecars(video, os.listdir(os.path.dirname(video))))
+        has_text = has_text or bool(match_sidecars(video, _siblings(os.path.dirname(video))))
     missing = [subfetch.name_of(o.language) for o in online if o.result not in ("downloaded", "skipped")]
     if not has_text and not said:
         pictures = any(s.codec in tracks.PICTURE_SUBTITLES for s in info.subtitles)
@@ -331,7 +339,7 @@ def add_to_video(ffmpeg_path: str | None, ffprobe_path: str | None, video: Path,
         cmd += ["-map", "-0:d?"]  # the chapter track, which is made again from the chapters
         if tag:
             tags = {k.lower(): v for k, v in ((raw.get("format") or {}).get("tags") or {}).items()}
-            comment = re.sub(r"( \| )?" + converted.TAG + "=[^|]*", "", tags.get("comment", ""))
+            comment = re.sub(r"( \| )?" + converted.TAG + "=[^|]*", "", tags.get("comment", "")).strip(" |")
             cmd += ["-metadata", "comment=" + " | ".join(x for x in (comment, f"{converted.TAG}={tag}") if x)]
     for n, o in enumerate(added, first):
         cmd += [f"-metadata:s:s:{n}", f"language={o.language or 'und'}", f"-metadata:s:s:{n}", f"title={o.title}",
@@ -345,6 +353,13 @@ def add_to_video(ffmpeg_path: str | None, ffprobe_path: str | None, video: Path,
             progress(part, round(spent * (1 - part) / part) if part > 0.01 and spent > 3 else None)
     try:
         subsync._run([*cmd, str(target)], 4 * 3600, register, read)
-        os.replace(target, video)
+        for attempt in range(5):
+            try:
+                os.replace(target, video)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.15 * (attempt + 1))
     finally:
         target.unlink(missing_ok=True)

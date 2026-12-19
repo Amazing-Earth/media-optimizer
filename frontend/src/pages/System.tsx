@@ -1,13 +1,15 @@
 import { CheckCircle2, XCircle } from 'lucide-react'
 import { api, type SystemStatus } from '../api'
 import EngineSetup from '../components/EngineSetup'
-import { Card, ErrorNote, Page, usePoll } from '../components/ui'
+import { Card, ErrorNote, Page } from '../components/ui'
+import { usePoll } from '../components/hooks'
+
+const Row = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string | null }) => (
+    <div className="flex items-start gap-2 py-1.5 text-sm">{ok ? <CheckCircle2 size={16} className="text-good mt-0.5" /> : <XCircle size={16} className="text-bad mt-0.5" />}
+      <div><div>{label}</div><div className="text-xs text-muted break-all">{detail ?? 'not found'}</div></div></div>)
 
 export default function System() {
   const { data: s, error } = usePoll(() => api.get<SystemStatus>('/api/system/status'), 10000)
-  const Row = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string | null }) => (
-    <div className="flex items-start gap-2 py-1.5 text-sm">{ok ? <CheckCircle2 size={16} className="text-good mt-0.5" /> : <XCircle size={16} className="text-bad mt-0.5" />}
-      <div><div>{label}</div><div className="text-xs text-muted break-all">{detail ?? 'not found'}</div></div></div>)
   return (
     <Page title="System Status">
       <ErrorNote error={error} />

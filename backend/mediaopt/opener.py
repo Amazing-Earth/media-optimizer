@@ -21,4 +21,5 @@ def show(path: str, play: bool) -> None:
     if not (paths.is_video(path) or subtitle) or '"' in path:  # never start a program
         raise ValueError("not a video or subtitle file")
     # Explorer does the opening, so that a player does not end together with this app. It needs its own quoting.
-    subprocess.Popen(f'explorer.exe "{path}"' if play else f'explorer.exe /select,"{path}"')
+    explorer = os.path.join(os.environ.get("SystemRoot", "C:/Windows"), "explorer.exe")
+    subprocess.Popen(f'"{explorer}" "{path}"' if play else f'"{explorer}" /select,"{path}"')

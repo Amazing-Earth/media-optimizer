@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react'
 import { api, type SystemStatus } from '../api'
-import { type DecodeSpeeds } from './ProfileEditor'
-import { Button, Card, ErrorNote, usePoll } from './ui'
+import { Button, Card, ErrorNote } from './ui'
+import { type DecodeSpeeds } from './profileSettings'
+import { usePoll } from './hooks'
 
 type Values = {
   cpu_workers?: number; gpu_workers?: number; processing_window?: { start: string; end: string } | null

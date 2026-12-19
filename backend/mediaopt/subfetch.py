@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import secrets
 from .engines import subsync
 from .providers.base import Candidate, LoginFailed, NotConfigured, ProviderError, Query, QuotaExhausted
 
@@ -69,7 +70,7 @@ def find_match(sources: list, media: dict, lib: dict, language: str, wav: Path, 
                     yield source, c
                     if source.id in problems:
                         break
-            except ProviderError as e:
+            except (ProviderError, secrets.SecretStoreError) as e:
                 problems[source.id] = str(e)
     return first_match(search(), [s.name for s in sources], problems, wav, tmp, ffmpeg, vad, budget, register, check)
 
@@ -98,7 +99,7 @@ def first_match(offers: Iterable[tuple], names: list[str], problems: dict[str, s
         except (QuotaExhausted, NotConfigured, LoginFailed) as e:
             problems[source.id] = str(e)
             continue
-        except ProviderError as e:
+        except (ProviderError, secrets.SecretStoreError) as e:
             tried.append(f"{name} ({e})")
             continue
         finally:

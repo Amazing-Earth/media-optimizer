@@ -13,15 +13,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..langcodes import _lang
 from . import dynamic_hdr, find_executable
 from .ffprobe import MediaInfo, ProbeError, hdr_static_metadata, probe
 
-# ISO 639-2 has two codes for some languages; tools may write either one.
-_LANG_ALIASES = {
-    "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho", "cze": "ces", "dut": "nld",
-    "fre": "fra", "geo": "kat", "ger": "deu", "gre": "ell", "ice": "isl", "mac": "mkd", "mao": "mri",
-    "may": "msa", "per": "fas", "rum": "ron", "slo": "slk", "tib": "bod", "wel": "cym",
-}
 _SPECIAL_LANGS = {"und", "mis", "mul", "zxx"}
 
 
@@ -42,11 +37,6 @@ class VerifyResult:
         return "; ".join(parts + [f"WARN {w}" for w in self.warnings])
 
 
-def _lang(code: str | None) -> str:
-    c = (code or "und").strip().lower() or "und"
-    return _LANG_ALIASES.get(c, c)
-
-
 def _comparable(code: str) -> bool:
     """False for missing, special, private-use or non-ISO 639-2 tags, which HandBrake may rewrite."""
     return len(code) == 3 and code.isalpha() and code not in _SPECIAL_LANGS and not "qaa" <= code <= "qtz"
@@ -54,10 +44,8 @@ def _comparable(code: str) -> bool:
 
 def _compare_tracks(res: VerifyResult, kind: str, source: list, out: list) -> None:
     """Compare tracks in order: wrong channels or language fails; names and flags only warn."""
-    if len(source) != len(out):
-        return  # the count check reports this; pairing tracks would be guesswork
     bad_lang, bad_channels = [], []
-    for i, (s, o) in enumerate(zip(source, out, strict=True), 1):
+    for i, (s, o) in enumerate(zip(source, out, strict=False), 1):
         sl, ol = _lang(s.language), _lang(o.language)
         if sl != ol:
             if _comparable(sl):
@@ -83,8 +71,8 @@ def _check_resolution(res: VerifyResult, source: MediaInfo, out: MediaInfo) -> N
     detail = f"{sw}x{sh} -> {ow}x{oh}"
     rw, rh = ow / sw, oh / sh
     # Cropping black bars shortens one side; shrinking both by the same ratio means it was scaled.
-    scaled = rw < 0.99 and rh < 0.99 and abs(rw - rh) < 0.005
-    ok = (rw >= 0.9 or rh >= 0.9) and not scaled
+    scaled = max(rw, rh) < 0.98 and abs(rw - rh) < 0.005
+    ok = 0.55 <= min(rw, rh) and 0.90 <= max(rw, rh) <= 1.01 and not scaled
     res.add("resolution kept", ok, detail)
     if ok and (sw, sh) != (ow, oh):
         res.warnings.append(f"picture cropped: {detail}")
@@ -116,7 +104,7 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
     about the running process, so that cancelling or stopping can end it. ``progress``
     gets the part done, the seconds left and a line of text.
     """
-    exe = ffmpeg or find_executable("ffmpeg")
+    exe = find_executable("ffmpeg", ffmpeg)
     if not exe:
         return False, "ffmpeg not found"
     windows: list[tuple[float | None, float | None]] = [(None, None)]
@@ -140,7 +128,7 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
         cmd += ["-i", path]
         if length is not None:
             cmd += ["-t", str(length)]
-        cmd += ["-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"]
+        cmd += ["-map", "0:V:0", "-map", "0:a?", "-f", "null", "-"]
         with (tempfile.TemporaryFile() as messages,
               subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=messages) as proc):
             late = threading.Event()
@@ -172,6 +160,8 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
 
 
 def _plain(hdr: str | None) -> str | None:
+    if hdr == "DV+HLG":
+        return "HLG"
     return "HDR10" if "HDR10" in (hdr or "") else hdr
 
 
@@ -187,15 +177,16 @@ def _check_dynamic(res: VerifyResult, dynamic: dynamic_hdr.Plan, path: str, out:
     except dynamic_hdr.DynamicHdrError as e:
         res.add("Dolby Vision and HDR10+ kept", False, str(e))
         return
+    samples = ", ".join(str(g) or "none" for g in got)
     if want.dv_profile is not None:
         # AV1 has its own number for the same thing.
         res.add("Dolby Vision kept", all(g.dv_profile in (want.dv_profile, 10) and g.compat == want.compat
-                                         for g in got), f"{dynamic.found} -> {got[0] or 'none'}")
+                                         for g in got), f"{dynamic.found} -> {samples}")
         if dynamic.found.dv_profile == 7:
             res.warnings.append("Dolby Vision profile 7 became 8.1. Its second layer, which only a few players use, "
                                 "is gone")
     if want.plus:
-        res.add("HDR10+ kept", all(g.plus for g in got), f"{dynamic.found} -> {got[0] or 'none'}")
+        res.add("HDR10+ kept", all(g.plus for g in got), f"{dynamic.found} -> {samples}")
 
 
 def verify_output(source: MediaInfo, source_size: int, output_path: str, profile: dict,
@@ -231,14 +222,22 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
         have, want = len(out.subtitles), len(source.subtitles) + len(added)
         res.add("subtitle tracks kept", have == want if added else have >= want,
                 f"{len(source.subtitles)} -> {have}" + (f" ({len(added)} added)" if added else ""))
-        _compare_tracks(res, "subtitle", source.subtitles, out.subtitles[:have - len(added)])
+        _compare_tracks(res, "subtitle", source.subtitles, out.subtitles[:max(0, have - len(added))])
         if added and have == want:
             got = [_lang(s.language) for s in out.subtitles[have - len(added):]]
             res.add("added subtitle languages match", got == [_lang(a) for a in added], ", ".join(got))
     if profile.get("keep_chapters", True) and source.chapter_count > 1:
         res.add("chapters kept", out.chapter_count >= source.chapter_count,
                 f"{source.chapter_count} -> {out.chapter_count}")
+    if source.hdr or profile.get("requires_10bit"):
+        res.add("10-bit picture", (out.bit_depth or 0) >= 10, f"output bit depth: {out.bit_depth}")
     if source.hdr and source.hdr != "DV":
+        if source.color_primaries:
+            res.add("HDR primaries kept", source.color_primaries == out.color_primaries,
+                    f"{source.color_primaries} -> {out.color_primaries}")
+        if source.color_transfer:
+            res.add("HDR transfer kept", source.color_transfer == out.color_transfer,
+                    f"{source.color_transfer} -> {out.color_transfer}")
         res.add("HDR preserved", _plain(out.hdr) == _plain(source.hdr), f"{source.hdr} -> {out.hdr}")
         if source_path and out.hdr:
             _compare_hdr(res, hdr_static_metadata(source_path, ffprobe_path),

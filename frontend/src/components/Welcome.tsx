@@ -5,11 +5,9 @@ import { api, type Library, type SystemStatus } from '../api'
 import FolderPicker, { type Kind, type PickedFolder } from './FolderPicker'
 import { LanguagePicker } from './MyLanguages'
 import { Button } from './ui'
+import { OPEN } from './setupEvent'
 
 type Choice = { path: string; name: string; kind: Kind; error?: string }
-const OPEN = 'open-setup'
-export const openSetup = () => window.dispatchEvent(new Event(OPEN))
-
 const PROTECTION = [
   ['manual_approval', 'Ask me first', 'You look at each result and approve it. Nothing is replaced until then. Approving deletes the original, unless you choose to keep it in Settings. Best to start with.'],
   ['auto_recovery', 'Replace, but keep the original', 'The smaller file takes its place, and the original moves to a recovery folder. Space is freed when you empty that folder.'],

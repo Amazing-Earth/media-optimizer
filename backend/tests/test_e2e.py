@@ -75,7 +75,9 @@ def test_manual_approval_flow(app_env, library):
     assert after["video_codec"] == "hevc" and after["optimized_profile"] == "storage_saver"
     assert after["audio_count"] == 2 and after["subtitle_count"] == 1
     stats = client.get("/api/stats").json()
-    assert stats["actual_recovered_bytes"] > 0
+    assert stats["actual_recovered_bytes"] == 0
+    assert stats["compression_savings_bytes"] == len(original_bytes) - final.stat().st_size
+    assert stats["completed_jobs"] == 1
 
 
 def test_dry_run_never_touches_media(app_env, library):

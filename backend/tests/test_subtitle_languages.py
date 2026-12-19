@@ -84,7 +84,7 @@ def test_settings_take_over_the_old_language(app_env, tmp_path):
     assert client.get("/api/settings").json()["subtitle_languages"] == ["eng", "deu"]
     lib = client.post("/api/libraries", json={"name": "a", "kind": "movies", "root_path": str(tmp_path),
                                              "subtitle_tracks": "languages"}).json()
-    assert lib["subtitle_tracks"] == "languages" and json.loads(lib["subtitle_languages"]) == ["eng", "deu"]
+    assert lib["subtitle_tracks"] == "languages" and lib["subtitle_languages"] == ["eng", "deu"]
 
 
 def test_progress_lines_and_time_limit():

@@ -61,14 +61,15 @@ foreach ($t in @(
 }
 
 $version = & $python -c 'import mediaopt; print(mediaopt.__version__)'
-$numbers = @([regex]::Matches($version, '\d+') | Select-Object -First 3 -ExpandProperty Value) -join ', '
+$parts = @([regex]::Matches($version, '\d+') | Select-Object -First 4 -ExpandProperty Value)
+$numbers = ($parts + @('0', '0', '0', '0'))[0..3] -join ', '
 @"
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=($numbers, 0), prodvers=($numbers, 0)),
+  ffi=FixedFileInfo(filevers=($numbers), prodvers=($numbers)),
   kids=[StringFileInfo([StringTable('040904B0', [
     StringStruct('FileDescription', 'Media Optimizer'), StringStruct('ProductName', 'Media Optimizer'),
     StringStruct('FileVersion', '$version'), StringStruct('ProductVersion', '$version'),
-    StringStruct('LegalCopyright', 'GPL-3.0-or-later')])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+    StringStruct('LegalCopyright', 'Copyright (C) 2026 Amazing-Earth, GPL-3.0-or-later')])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
 "@ | Out-File (Join-Path $build 'version_info.txt') -Encoding utf8
 
 $key = Test-Path (Join-Path $root 'packaging\opensubtitles.key')

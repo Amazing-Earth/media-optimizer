@@ -3,7 +3,7 @@ name: Windows installer
 on:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]
 permissions:
   contents: read
 jobs:
@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: "22"
       - name: Inno Setup
-        run: choco install innosetup --yes --no-progress
+        run: if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
       - name: Test
         working-directory: backend
         run: |

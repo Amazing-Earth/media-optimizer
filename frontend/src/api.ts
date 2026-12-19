@@ -45,7 +45,7 @@ export type Job = {
   created_at: string; started_at: string | null; finished_at: string | null; path: string
   title: string | null; series: string | null; season: number | null; episode: number | null
   resolution: string | null; video_codec: string | null
-  checking?: boolean; checks_subtitles: number; asks_first: number
+  content_verified: boolean; replacement_state?: string | null; checking?: boolean; checks_subtitles: number; asks_first: number
   steps: { name: 'prepare' | 'subtitles' | 'convert' | 'verify' | 'save'; seconds: number; running: boolean }[]
 }
 export type Library = {
@@ -61,7 +61,7 @@ export type Bucket = { k: string; n: number; s: number }
 export type Stats = {
   files: number; bytes: number; eligible_files: number; estimated_recoverable_bytes: number
   by_codec: Bucket[]; by_resolution: Bucket[]; disks?: { path: string; total: number; used: number; free: number }[]
-  actual_recovered_bytes?: number; completed_jobs?: number; failed_jobs?: number
+  actual_recovered_bytes?: number; compression_savings_bytes?: number; completed_jobs?: number; failed_jobs?: number
   largest?: Partial<Media>[]
 }
 export type SubtitleGroup = 'picture' | 'missing' | 'unchecked' | 'synced'

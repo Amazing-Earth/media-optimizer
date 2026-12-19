@@ -44,7 +44,7 @@ CloseApplications=no
 SetupLogging=yes
 
 [Tasks]
-Name: engines; Description: "Set up HandBrakeCLI, FFmpeg and MKVToolNix if they are missing (uses your copies, or downloads them with winget)"
+Name: engines; Description: "Set up HandBrakeCLI, FFmpeg and MKVToolNix if they are missing (uses system installations or downloads them with winget)"
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [InstallDelete]
@@ -82,7 +82,8 @@ const
 
 var
   ModePage: TInputOptionWizardPage;
-  WasOpen: Boolean;
+  WasOpen, KeepStartupOff: Boolean;
+  OldFolder: String;
 
 function RunHidden(const FileName, Params: String): Integer;
 begin
@@ -103,6 +104,13 @@ procedure InitializeWizard();
 var
   Choice: String;
 begin
+  OldFolder := GetPreviousData('InstallDir', '');
+  if OldFolder = '' then
+    RegQueryStringValue(HKLM, ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1'), 'InstallLocation', OldFolder);
+  if OldFolder <> '' then
+    OldFolder := RemoveBackslashUnlessRoot(OldFolder);
+  KeepStartupOff := (OldFolder <> '') and (GetPreviousData('Mode', 'signin') = 'signin') and
+    not RegValueExists(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
   ModePage := CreateInputOptionPage(wpLicense, 'How should Media Optimizer run?', 'You can change this later from its icon next to the clock.',
     'Most people want the first choice.', True, False);
   ModePage.Add('When I sign in (recommended)' + #13#10 +
@@ -120,6 +128,7 @@ end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
+  SetPreviousData(PreviousDataKey, 'InstallDir', ExpandConstant('{app}'));
   if ModePage.SelectedValueIndex = Service then
     SetPreviousData(PreviousDataKey, 'Mode', 'service')
   else
@@ -138,8 +147,7 @@ begin
 end;
 
 { Finds the app running outside the service: the icon next to the clock, or the older starter "Media Optimizer (my
-  account)". It locks its files. The service itself runs in session 0 and is left out. Ending it is safe: HandBrake
-  ends with it, an unfinished conversion starts again, and replacing a file is journaled. }
+  account)". It locks its files. The service itself runs in session 0 and is left out. Allow the app to finish its own shutdown. }
 function OpenByHand(Folder: String; Close: Boolean): Boolean;
 var
   Action: String;
@@ -147,17 +155,19 @@ begin
   StringChangeEx(Folder, '''', '''''', True);
   Action := '';
   if Close then
-    Action := '$p | Stop-Process -Force; $p | Wait-Process -Timeout 20; Start-Sleep 1; ';
-  Result := RunHidden('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''SilentlyContinue''; ' +
+    Action := '$p | Wait-Process -Timeout 20; ';
+  Result := RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''SilentlyContinue''; ' +
     '$p = @(Get-Process MediaOptimizer, MediaOptimizerTray | Where-Object { $_.SessionId -ne 0 -and (Split-Path $_.Path) -eq ''' + Folder + ''' }); ' +
     'if ($p) { ' + Action + 'exit 3 }; exit 0"') = 3;
 end;
 
-{ First in good order, then by force. }
+{ Request an orderly shutdown in the interactive session. }
 procedure CloseOpenApp(const Folder: String);
+var
+  Code: Integer;
 begin
   if FileExists(Folder + '\{#TrayExe}') then
-    RunHidden(Folder + '\{#TrayExe}', '--quit');
+    ExecAsOriginalUser(Folder + '\{#TrayExe}', '--quit', Folder, SW_HIDE, ewWaitUntilTerminated, Code);
   if OpenByHand(Folder, False) then
     OpenByHand(Folder, True);
 end;
@@ -168,6 +178,21 @@ var
 begin
   Result := '';
   App := ExpandConstant('{app}');
+  if (OldFolder <> '') and (CompareText(App, OldFolder) <> 0) then begin
+    if OpenByHand(OldFolder, False) then begin
+      CloseOpenApp(OldFolder);
+      if OpenByHand(OldFolder, False) then begin
+        Result := 'Close Media Optimizer in the previous folder before continuing.';
+        exit;
+      end;
+    end;
+    if FileExists(OldFolder + '\{#Exe}') then begin
+      if RunHidden(OldFolder + '\{#Exe}', 'service stop') <> 0 then begin
+        Result := 'Could not stop the old service. Check Services before continuing.';
+        exit;
+      end;
+    end;
+  end;
   if not FileExists(App + '\{#Exe}') then
     exit;
   if OpenByHand(App, False) then begin
@@ -195,7 +220,7 @@ begin
   App := ExpandConstant('{app}\{#Exe}');
   if WizardIsTaskSelected('engines') then begin
     WizardForm.StatusLabel.Caption := 'Setting up HandBrakeCLI, FFmpeg and MKVToolNix...';
-    if RunHidden('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\setup-engines.ps1') +
+    if RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\setup-engines.ps1') +
         '" -ToolsDir "' + ExpandConstant('{app}\tools') + '"') <> 0 then
       SuppressibleMsgBox('HandBrakeCLI or FFmpeg could not be set up. The app starts, but cannot convert until they are installed. The Status page shows what is missing.',
         mbInformation, MB_OK, IDOK);
@@ -203,7 +228,9 @@ begin
   WizardForm.StatusLabel.Caption := 'Starting Media Optimizer...';
   if ModePage.SelectedValueIndex = Service then begin
     { The data folder has to be writable for the user before their earlier settings can be moved there. }
-    if (RunHidden(App, 'service install') = 0) and (RunAsUser('--bring-in', ewWaitUntilTerminated) <> 0) then
+    if RunHidden(App, 'service install') <> 0 then
+      RaiseException('Installing the Media Optimizer service failed. Check the Windows service account and setup log.');
+    if RunAsUser('--bring-in', ewWaitUntilTerminated) <> 0 then
       SuppressibleMsgBox('The settings of "Media Optimizer (my account)" could not be brought over. They are still where they were.', mbError, MB_OK, IDOK);
     RunAsUser('--forget', ewWaitUntilTerminated);
     if RunHidden(App, 'service start') <> 0 then
@@ -214,7 +241,8 @@ begin
     if RunHidden(App, 'mode signin') <> 0 then
       SuppressibleMsgBox('The background service could not be removed. Media Optimizer may not be able to start.', mbError, MB_OK, IDOK);
 #endif
-    RunAsUser('--startup', ewWaitUntilTerminated);
+    if not KeepStartupOff then
+      RunAsUser('--startup', ewWaitUntilTerminated);
     RunAsUser('--quiet', ewNoWait);  { brings over the settings of the older starter first }
   end;
 end;
@@ -244,11 +272,27 @@ begin
 end;
 
 function InitializeUninstall(): Boolean;
+var
+  Code: Integer;
 begin
-  CloseOpenApp(ExpandConstant('{app}'));
   Result := True;
+  if OpenByHand(ExpandConstant('{app}'), False) then begin
+    Result := False;
+    SuppressibleMsgBox('Close Media Optimizer before uninstalling.', mbError, MB_OK, IDOK);
+    exit;
+  end;
 #ifndef Test
-  Result := RunHidden(ExpandConstant('{app}\{#Exe}'), 'service remove') = 0;
+  if FileExists(ExpandConstant('{app}\{#Exe}')) then
+    Result := RunHidden(ExpandConstant('{app}\{#Exe}'), 'service remove') = 0
+  else begin
+    Code := RunHidden(ExpandConstant('{sys}\sc.exe'), 'query MediaOptimizer');
+    Result := Code = 1060;
+    if Code = 0 then begin
+      Code := RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop MediaOptimizer');
+      if (Code = 0) or (Code = 1062) then
+        Result := RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete MediaOptimizer') = 0;
+    end;
+  end;
   if not Result then
     SuppressibleMsgBox('The Media Optimizer service could not be stopped. Wait until it is idle, then try again.', mbError, MB_OK, IDOK);
 #endif

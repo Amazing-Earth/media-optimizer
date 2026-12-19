@@ -1,0 +1,43 @@
+# Media Optimizer change log
+
+## 0.1.7.4 · Local Windows build · 19 December 2026
+
+### Before upgrading
+
+Finish or pause conversions and inspect any pending recovery in History. Preserve the original, backup, staged copy and journal until you know which files are intact. **Mark recovery resolved** acknowledges a manual repair. It does not restore files or free space. If two installations have unfinished work for the same video, check both outputs and backups.
+
+The service needs machine-wide installations of HandBrakeCLI and FFmpeg. Check Status after upgrading. The API accepts only local connections in every launch mode. The old remote override has been retired.
+
+### Changes
+
+- **Approval and recovery.** Bulk approval applies only to the jobs shown at confirmation. Cancellation and replacement take turns. The app rechecks library boundaries, verifies recovery copies before publishing them and returns interrupted, verified conversions to Review where possible.
+- **Subtitles.** A forced translation no longer counts as a full dialogue replacement. Saving a new subtitle protects files created by another program. Searches handle expired credentials, legacy text encodings, malformed downloads and duplicate names. Interrupted saves stay available for inspection.
+- **Conversion.** Preview reflects manual track choices, Dolby Vision compatibility and required tools. Verification checks HDR depth and colour information, selects the movie stream when cover art comes first and refuses ambiguous timing. Audio layout, crop, preset import and probe handling were corrected.
+- **Libraries and queue.** Windows shared readers can stay open while files settle. Scans handle path aliases, repeated events and cancellation. Library removal waits for outstanding work to be resolved. Queue controls, TV selection, settings validation, title parsing and integration refreshes were corrected.
+- **Windows.** Setup preserves the startup preference, handles a previous installation folder and surfaces service failures. Service processes use protected tool locations. Setup removes the old broad data-folder read grant.
+- **Compatibility.** Includes the 0.1.7.3 safeguards and contributor import fix below. Approval still deletes the original by default. Turn on recovery in Settings to retain it.
+
+See the [review checklist](docs/REVIEW_0.1.7.4.md) and [Windows results](docs/TEST_PLAN.md#windows-0174) for coverage and limits.
+
+## 0.1.7.3 · Local Windows build · 19 December 2026
+
+### Before approving a conversion
+
+The app now records a SHA-256 checksum when it verifies a conversion. Older jobs waiting for approval have no saved checksum. **Dismiss** keeps both files. Convert the original again to get a result you can approve. This applies to individual and bulk approval.
+
+Approval still deletes the original by default. Turn on the recovery folder in Settings to keep approved originals. If a replacement needs attention, preserve its journal, backup and staged file. Check History and Events before retrying.
+
+### Fixes
+
+- **Replacement.** Manual and automatic replacements compare both the staged file and the file at its final location with the verified checksum. This catches changes that leave the file size unchanged. Rejecting a changed output preserves it.
+- **Recovery.** Each replacement uses unique filenames. A stranded original blocks a new attempt. A failed swap can restore an MKV over the same path. If a drive disappears or the outcome is unclear, the journal stays available for recovery.
+- **Upgrades.** Merging two older installations keeps each pending conversion with its own job, even if both files were named `job-1.mkv`. A restart can finish publishing the remapped journals.
+- **Job status.** Startup checks interrupted jobs against their files. The app records the result before clearing the journal and reports when it still needs to move or delete a backup.
+- **Dashboard.** Compression savings and space freed by replacements are separate. Retained originals, pending deletions, hard links and older jobs with unknown outcomes add nothing to confirmed savings. Manual cleanup outside the app is not tracked.
+- **Network folders.** Drive matching uses the longest matching full folder path, including drives mapped below a share root.
+- **Imports.** Thanks to **o51r15** for [pull request #1](https://github.com/Amazing-Earth/media-optimizer/pull/1). Moving language normalization into its own module fixes an import cycle between track handling and verification. A new test imports each module in a fresh interpreter.
+- **Build.** Cleared the frontend lint warnings, rebuilt the browser interface and preserved all four version numbers in the Windows executable.
+
+### Validation
+
+The [Windows test report](docs/TEST_PLAN.md#windows-0173) covers 492 passing tests, one Windows privilege skip, a follow-up run of 98 tests, 13 browser pages and two conversions with the packaged app. The installer was built locally. Installation, service upgrades and live network shares remain untested for this build.

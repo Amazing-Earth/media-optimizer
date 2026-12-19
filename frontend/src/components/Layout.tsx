@@ -5,8 +5,9 @@ import {
 import { type ReactNode, useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { api, type SystemStatus } from '../api'
-import { Button, usePoll } from './ui'
+import { Button } from './ui'
 import Welcome from './Welcome'
+import { usePoll } from './hooks'
 
 type Item = { to: string; label: string; icon: ReactNode; badgeKey?: 'queue' | 'review' | 'subtitles'; tone?: 'accent' | 'warn' }
 const NAV: { group: string; items: Item[] }[] = [
@@ -98,15 +99,15 @@ export default function Layout() {
       </aside>
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-10 bg-panel border-t border-line flex justify-around py-2" aria-label="Mobile">
         {([
-          ['/', <LayoutDashboard size={18} />, 0, ''],
-          ['/movies', <Film size={18} />, 0, ''],
-          ['/tv', <Tv size={18} />, 0, ''],
-          ['/queue', <Activity size={18} />, counts?.queue ?? 0, 'bg-accent'],
-          ['/review', <CheckCircle2 size={18} />, counts?.review ?? 0, 'bg-warn'],
-          ['/system', <Cog size={18} />, 0, ''],
-        ] as const).map(([to, icon, count, dot]) => (
+          ['/', LayoutDashboard, 0, ''],
+          ['/movies', Film, 0, ''],
+          ['/tv', Tv, 0, ''],
+          ['/queue', Activity, counts?.queue ?? 0, 'bg-accent'],
+          ['/review', CheckCircle2, counts?.review ?? 0, 'bg-warn'],
+          ['/system', Cog, 0, ''],
+        ] as const).map(([to, Icon, count, dot]) => (
           <NavLink key={to} to={to} className="relative p-2 text-muted">
-            {icon}
+            <Icon size={18} />
             {count > 0 && <span className={`absolute top-1.5 right-1.5 h-2 w-2 rounded-full ${dot}`} />}
           </NavLink>
         ))}
