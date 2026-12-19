@@ -13,15 +13,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from ..langcodes import _lang
 from . import dynamic_hdr, find_executable
 from .ffprobe import MediaInfo, ProbeError, hdr_static_metadata, probe
 
-# ISO 639-2 has two codes for some languages; tools may write either one.
-_LANG_ALIASES = {
-    "alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho", "cze": "ces", "dut": "nld",
-    "fre": "fra", "geo": "kat", "ger": "deu", "gre": "ell", "ice": "isl", "mac": "mkd", "mao": "mri",
-    "may": "msa", "per": "fas", "rum": "ron", "slo": "slk", "tib": "bod", "wel": "cym",
-}
 _SPECIAL_LANGS = {"und", "mis", "mul", "zxx"}
 
 
@@ -40,11 +35,6 @@ class VerifyResult:
     def summary(self) -> str:
         parts = [f"{'PASS' if ok else 'FAIL'} {n}{': ' + d if d else ''}" for n, ok, d in self.checks]
         return "; ".join(parts + [f"WARN {w}" for w in self.warnings])
-
-
-def _lang(code: str | None) -> str:
-    c = (code or "und").strip().lower() or "und"
-    return _LANG_ALIASES.get(c, c)
 
 
 def _comparable(code: str) -> bool:

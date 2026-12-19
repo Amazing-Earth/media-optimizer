@@ -8,7 +8,7 @@ from copy import copy
 from dataclasses import dataclass
 
 from .engines.ffprobe import AudioTrack, MediaInfo, SubtitleTrack
-from .engines.verify import _lang
+from .langcodes import _lang
 
 PICTURE_SUBTITLES = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
 MANY_SUBTITLES = 6  # with more than this, the Convert screen suggests keeping only the user's languages
