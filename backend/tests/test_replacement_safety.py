@@ -35,11 +35,50 @@ def test_same_size_edit_after_real_verification(app_env, library):
     src = Path(m["path"])
     original = src.read_bytes()
     assert job["verified_sha256"] == sha256_file(str(out))
+    app.state.pool._take_review(job["id"]).close()  # simulate losing the Windows write guard
     out.write_bytes(bytes(job["output_size"]))
     r = client.post(f"/api/jobs/{job['id']}/approve?keep_original=false")
     assert r.status_code == 500 and "changed after it was checked" in r.text
     assert src.read_bytes() == original and out.exists()
     assert app.state.db.one("SELECT status FROM jobs")["status"] == "failed"
+
+
+@pytest.mark.skipif(os.name != "nt" or not HAVE_ENGINES, reason="needs Windows and the engines")
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_review_reuses_protected_saved_bytes(app_env, library, monkeypatch, action):
+    app, client, _, m, job, out = _waiting(app_env, library)
+    src = Path(m["path"])
+    expected = out.read_bytes() if action == "approve" else src.read_bytes()
+    guard = app.state.pool._reviews[job["id"]]
+    with pytest.raises(PermissionError), out.open("r+b"):
+        pass
+
+    def no_reread(*args, **kwargs):
+        pytest.fail("a protected waiting file was read again")
+    monkeypatch.setattr(replace, "_hash_stream", no_reread)
+    response = client.post(f"/api/jobs/{job['id']}/{action}")
+    assert response.status_code == 200, response.text
+    assert guard.file is None and not app.state.pool._reviews
+    assert not out.exists() and src.read_bytes() == expected
+    with src.open("r+b"):
+        pass
+
+
+@pytest.mark.skipif(os.name != "nt" or not HAVE_ENGINES, reason="needs Windows and the engines")
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_review_name_reused_while_protected(app_env, library, action):
+    app, client, _, m, job, out = _waiting(app_env, library)
+    src = Path(m["path"])
+    original, st = src.read_bytes(), out.stat()
+    moved = out.rename(out.with_suffix(".moved"))
+    other = bytes(st.st_size)
+    out.write_bytes(other)
+    os.utime(out, ns=(st.st_atime_ns, st.st_mtime_ns))
+    response = client.post(f"/api/jobs/{job['id']}/{action}")
+    assert response.status_code == (500 if action == "approve" else 200)
+    assert src.read_bytes() == original and out.read_bytes() == other
+    assert sha256_file(moved) == job["verified_sha256"]
+    assert not app.state.pool._reviews
 
 
 @pytest.mark.parametrize("mode", ["auto_replace", "auto_recovery"])
@@ -52,6 +91,62 @@ def test_automatic_replacement_checks_digest_and_keeps_original(app_env, tmp_pat
     with pytest.raises(ReplaceError, match="changed after"):
         app.state.pool.finish_replacement(jid, mode)
     assert src.read_bytes() == b"original-Movie" and out.read_bytes() == b"other"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows sharing semantics")
+def test_review_guard_released_at_shutdown(app_env, tmp_path):
+    app, _ = app_env
+    src = tmp_path / "test.mkv"
+    src.write_bytes(b"abc")
+    guard = replace.ReviewGuard()
+    guard.read(str(src), None)
+    app.state.pool._reviews[1] = guard
+    app.state.pool.stop()
+    assert guard.file is None and not app.state.pool._reviews
+    src.write_bytes(b"def")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows sharing semantics")
+@pytest.mark.parametrize("blocked", ["first", "final", "unsupported"])
+def test_share_without_rename_support_falls_back(tmp_path, monkeypatch, blocked):
+    src, out = tmp_path / "old.mkv", tmp_path / "new.mkv"
+    src.write_bytes(b"original")
+    st = src.stat()
+    out.write_bytes(b"new")
+    guard = replace.ReviewGuard()
+    if blocked == "unsupported":
+        def unavailable(*a, **kw):
+            raise OSError("no protection")
+        monkeypatch.setattr(replace, "_protected_open", unavailable)
+    digest = guard.read(str(out), None)
+    reads = []
+    real_hash = replace._hash_stream
+
+    def count(*a, **kw):
+        reads.append(1)
+        return real_hash(*a, **kw)
+
+    real_rename, real_replace = os.rename, os.replace
+
+    def rename(a, b):
+        if blocked == "first" and guard.file and Path(a) == out:
+            raise PermissionError("share cannot rename an open file")
+        real_rename(a, b)
+
+    def move(a, b):
+        if blocked == "final" and guard.file and Path(b) == src:
+            raise PermissionError("share cannot rename an open file")
+        real_replace(a, b)
+
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "replace", move)
+    monkeypatch.setattr(replace, "_hash_stream", count)
+    try:
+        Replacer(tmp_path / "journals").replace(1, str(src), str(out), "auto_replace", st.st_size,
+                                                st.st_mtime_ns, expected_digest=digest, guard=guard)
+        assert reads and src.read_bytes() == b"new" and not out.exists()
+    finally:
+        guard.close()
 
 
 def test_unverified_legacy_conversion_cannot_be_approved(app_env, tmp_path):
@@ -122,7 +217,9 @@ def test_offline_library_defers_then_recovers(tmp_path, step):
         assert rep.recover_all()[0]["action"] == "recovery deferred"
         assert Path(j.backup).read_bytes() == b"original"
         src.write_bytes(b"new")
-    rep.recover_all()
+    seen = []
+    rep.recover_all(progress=lambda jid: lambda done, total: seen.append((jid, done, total)))
+    assert seen == ([(1, 0, 3), (1, 3, 3)] if step == "swapped" else [])
     assert src.read_bytes() == (b"new" if step == "swapped" else b"original")
     assert not rep.recover_all()
 
@@ -137,6 +234,20 @@ def test_interrupted_without_journal_leaves_replacing(app_env, tmp_path, valid):
         out.write_bytes(b"other")
     app.state.pool.startup_recovery()
     assert db.one("SELECT status FROM jobs")["status"] == ("review_required" if valid else "failed")
+    assert src.read_bytes() == b"original-Movie" and out.exists()
+
+
+def test_dead_tray_cannot_interrupt_recovery(app_env, tmp_path):
+    app, _ = app_env
+    jid, src, out = _pending(tmp_path, app.state.db)
+    jobs.set_status(app.state.db, jid, "replacing")
+
+    def closed(*args):
+        raise BrokenPipeError()
+
+    app.state.pool.on_recovery = closed
+    app.state.pool.startup_recovery()
+    assert app.state.db.one("SELECT status FROM jobs")["status"] == "review_required"
     assert src.read_bytes() == b"original-Movie" and out.exists()
 
 

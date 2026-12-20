@@ -68,6 +68,7 @@ class WorkerPool:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.hb_override, self.ffprobe_path, self.ffmpeg_path = handbrake_path, ffprobe_path, ffmpeg_path
         self.replacer = replace.Replacer(self.data_dir / "journal")
+        self.on_recovery: Callable[[str, int, int], None] | None = None
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self.paused = threading.Event()
@@ -86,6 +87,7 @@ class WorkerPool:
         self.plex_subtitles = None  # set when the connections are there
         self.on_added: Callable[[str], None] = lambda path: None  # a subtitle was saved next to a video
         self._media_locks: dict[int, threading.Lock] = {}
+        self._reviews: dict[int, replace.ReviewGuard] = {}
         self.on_replaced: Callable[[str], None] = lambda path: None
 
     def subtitle_order(self) -> list[tuple]:
@@ -129,8 +131,30 @@ class WorkerPool:
             raise replace.ReplaceError("overlapping conversions, inspect both outputs and backups")
         j.library_root = row["root_path"]
 
+    def _file_progress(self, jid: int) -> replace.ReadProgress | None:
+        notify = self.on_recovery
+        if not notify:
+            return None
+        row = self.db.one("SELECT m.title, m.series, m.season, m.episode, m.path FROM jobs j "
+                          "JOIN media_files m ON m.id=j.media_id WHERE j.id=?", (jid,))
+        label = f"Job #{jid}" if jid else "Subtitle"
+        if row:
+            title = row["series"] or row["title"] or Path(row["path"]).stem
+            if title:
+                label = " ".join(title.split())[:140]
+                if row["series"] and isinstance(row["season"], int) and isinstance(row["episode"], int):
+                    label += f" S{row['season']:02}E{row['episode']:02}"
+
+        def emit(done: int, total: int) -> None:
+            # Losing the tray must never abort or change the outcome of a file check.
+            with contextlib.suppress(Exception):
+                notify(label, done, total)
+
+        emit(0, 0)
+        return emit
+
     def startup_recovery(self) -> None:
-        for a in self.replacer.recover_all(self._record_replacement, self._validate_replay):
+        for a in self.replacer.recover_all(self._record_replacement, self._validate_replay, self._file_progress):
             self.db.event("warning", "recovery", f"Interrupted replacement {a}")
             jid = a.get("job_id")
             job = self.db.one("SELECT status FROM jobs WHERE id=?", (jid,))
@@ -156,9 +180,11 @@ class WorkerPool:
     def _review_interruption(self, jid: int) -> None:
         j = self.db.one("SELECT j.*, m.path FROM jobs j JOIN media_files m ON j.media_id=m.id WHERE j.id=?", (jid,))
         try:
+            report = self._file_progress(jid)
             st = os.stat(j["path"])
             if (j["verified_sha256"] and st.st_size == j["source_size"] and st.st_mtime_ns == j["source_mtime_ns"]
-                    and j["output_path"] and replace.sha256_file(j["output_path"]) == j["verified_sha256"]):
+                    and j["output_path"]
+                    and replace.sha256_file(j["output_path"], report=report) == j["verified_sha256"]):
                 jobs.set_status(self.db, jid, "review_required", "Interrupted replacement. Check both files."
                                 + _WARNINGS + "New approval required.", replacement_state=None,
                                 output_size=os.path.getsize(j["output_path"]))
@@ -214,11 +240,20 @@ class WorkerPool:
         for t in threads:
             t.join(timeout=max(0, end - time.monotonic()))
 
+        with self._lock:
+            reviews, self._reviews = self._reviews, {}
+        for guard in reviews.values():
+            guard.close()
+
+    def _take_review(self, jid: int) -> replace.ReviewGuard:
+        with self._lock:
+            return self._reviews.pop(jid, None) or replace.ReviewGuard()
+
     def discard_review(self, job_id: int, status: str) -> bool:
         row = self.db.one("SELECT media_id FROM jobs WHERE id=?", (job_id,))
         if not row:
             return False
-        with self.media_lock(row["media_id"]):
+        with self.media_lock(row["media_id"]), contextlib.closing(self._take_review(job_id)) as guard:
             j = self.db.one("SELECT status, output_path, verified_sha256 FROM jobs WHERE id=?", (job_id,))
             if not j or j["status"] != "review_required":
                 return False
@@ -228,7 +263,10 @@ class WorkerPool:
                 paths.ensure_within(j["output_path"], library["root_path"])
             message = f"{status} by user"
             if j["output_path"] and os.path.isfile(j["output_path"]):
-                if j["verified_sha256"] and replace.sha256_file(j["output_path"]) == j["verified_sha256"]:
+                digest = j["verified_sha256"]
+                if guard.confirm(j["output_path"], digest, delete=True):
+                    guard.close()
+                elif digest and replace.sha256_file(j["output_path"]) == digest:
                     Path(j["output_path"]).unlink()
                 else:
                     message += f"; unverified copy left at {j['output_path']}"
@@ -500,6 +538,7 @@ class WorkerPool:
                 shutil.rmtree(extraction.folder, ignore_errors=True)
         tag = converted.tag_value(prof["name"])
         tagged = False
+        subtitle_warning = None
         added = [o for o in synced if o.file]
         if added:
             doing = "Adding the corrected subtitles to the new file"
@@ -515,6 +554,8 @@ class WorkerPool:
                 log(f"Could not add the synced subtitles: {e}")
                 if kept != before:  # it would be left without the tracks they were to replace
                     raise RuntimeError(f"the new subtitles could not be added: {e}") from e
+                subtitle_warning = ("The new subtitles could not be added or verified. "
+                                    "Check the converted file before approving. See the job log for details.")
                 for o in added:
                     o.file, o.result = None, "failed"
                     o.note = "synced copy could not be added to the file (see the job log)"
@@ -571,6 +612,10 @@ class WorkerPool:
         # Existing automatic replacement permissions did not cover below-limit outputs.
         # Preserve those files for an explicit choice, even when the library is automatic.
         automatic = mode in ("auto_recovery", "auto_replace")
+        if subtitle_warning:
+            res.warnings.append(subtitle_warning)
+            if automatic:
+                mode = "manual_approval"
         if saved <= 0:
             res.warnings.append("No space saved. Compare both files before approving.")
             if automatic:
@@ -606,8 +651,10 @@ class WorkerPool:
                 paths.ensure_within(path, lib["root_path"])
                 self.db.execute("UPDATE jobs SET output_path=?, output_size=?, replacement_state='saving' WHERE id=?",
                                 (path, out_size, jid))
+            guard = replace.ReviewGuard()
             try:
-                dest = replace.place_separate_output(src, str(out), converted.suffix(self.db), show, record_destination)
+                dest = replace.place_separate_output(src, str(out), converted.suffix(self.db), show,
+                                                     record_destination, guard)
             except (OSError, replace.ReplaceError) as e:  # approving still works from the working folder
                 self.db.execute("UPDATE jobs SET output_path=?, replacement_state=NULL WHERE id=?", (dest, jid))
                 log(f"Could not save the converted file next to the original: {e}")
@@ -618,6 +665,13 @@ class WorkerPool:
                     _remove(out)
             with self._lock, self.db.tx():
                 self._check_cancelled(jid)
+                if guard.file is not None and not self._stop.is_set():
+                    # Bound waiting handles. Older reviews can always use the recorded digest.
+                    if len(self._reviews) >= 128:
+                        self._reviews.pop(next(iter(self._reviews))).close()
+                    self._reviews[jid] = guard
+                else:
+                    guard.close()
                 jobs.set_status(self.db, jid, "review_required",
                                 f"verified; {_size_change(saved)}; awaiting approval{warn}", output_size=out_size,
                                 output_path=dest, replacement_state=None)
@@ -655,7 +709,7 @@ class WorkerPool:
     def finish_replacement(self, jid: int, mode: str | None = None) -> dict:
         """Serialize approval and recheck the job after taking its media lock."""
         mid = self.db.one("SELECT media_id FROM jobs WHERE id=?", (jid,))["media_id"]
-        with self.media_lock(mid):
+        with self.media_lock(mid), contextlib.closing(self._take_review(jid)) as guard:
             job = self.db.one("SELECT * FROM jobs WHERE id=?", (jid,))
             if job["status"] not in ("review_required", "verifying"):
                 raise RuntimeError("this job is no longer ready for replacement")
@@ -685,7 +739,7 @@ class WorkerPool:
                 r = self.replacer.replace(
                     jid, media["path"], job["output_path"], mode, job["source_size"], job["source_mtime_ns"],
                     lib["recovery_path"], lib["root_path"], self._shows(jid, can_stop=False),
-                    expected_digest=job["verified_sha256"],
+                    expected_digest=job["verified_sha256"], guard=guard if job["status"] == "review_required" else None,
                     on_commit=lambda j, result: self._record_replacement(j, result, notes),
                 )
             except Exception as e:

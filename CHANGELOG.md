@@ -1,9 +1,12 @@
 # Media Optimizer change log
 
-**Upgrading from 0.1.7.1 to [0.1.7.8](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.8)?** Install 0.1.7.8 directly. It includes the changes from the six intervening local builds. The entries below describe each version at the time it was built.
+**Upgrading from 0.1.7.1 or later?** Install [0.1.7.11](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.11) directly. This release includes all the changes from 0.1.7.9 and 0.1.7.10. The entries below describe each version at the time it was built.
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.11 | Faster Approve and Reject on Windows for protected copies |
+| 0.1.7.10 | Fixed missing synced subtitle lines and checked playback order |
+| 0.1.7.9 | Clearer Review, Queue and startup recovery progress |
 | 0.1.7.8 | Daily update checks and a link to the new version on GitHub |
 | 0.1.7.7 | Upgrade and About controls |
 | 0.1.7.6 | Filter Movies by savings and decide which verified conversions to keep |
@@ -13,12 +16,33 @@
 | 0.1.7.2 | Match mapped drives to network shares in connected apps |
 | 0.1.7.1 | Subtitle choices, progress indicators and Batch Convert details |
 
-### Before installing 0.1.7.8
+### Before installing 0.1.7.11
 
 1. Finish active jobs and check **History** for unfinished replacements. Keep the original, backup, staged file and recovery journal until the outcome is clear.
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.11 · Windows release · 20 December 2026
+
+* Approve and Reject can reuse the check performed when saving a new conversion next to the original. While the converted copy waits in Review, it can be played but Windows blocks edits through ordinary file writes.
+* The app checks the identity of the open file before acting. If the protection is unavailable, for example after restarting the app or on an incompatible share, the full content check still runs. Recovery after an interrupted replacement continues to check the entire file.
+* Conversion checks and verification of the saved copy remain in place. The app never treats a matching name, file size or timestamp alone as proof.
+
+## 0.1.7.10 · Local Windows build · 20 December 2026
+
+* Fixed synced subtitles that disappeared after the first line when an existing track had long gaps. The app uses MKVToolNix when adding text beside picture subtitles if available.
+* The app now counts the added lines and checks that the player receives them in time. This adds a read of the temporary file. When FFmpeg delivers lines late, the app retries with MKVToolNix if available, without re-encoding the video.
+* If the new track cannot be verified, the app discards the faulty temporary copy. It keeps the conversion for manual review when all required original tracks are available. If a required track would be lost, it stops the job and keeps the original.
+* This change applies to future conversions. Previously converted movies are unchanged.
+
+## 0.1.7.9 · Local Windows build · 20 December 2026
+
+- **Review** shows which job is being checked or saved. Other reviews stay usable. A confirmed batch locks only its own items. Jobs with warnings still require individual decisions. A failed request identifies the job and restores the controls.
+- **Conversion Queue** distinguishes loading, connection errors and an empty list. Retry a failed load without changing tabs. Approving a conversion next to its original now reports progress while checking both the staged file and the replacement.
+- **Startup** opens a small Windows status window while the dashboard starts. After an interruption it shows the movie or episode being verified, progress and the amount read. Large files can take several minutes. Keep the app running and drives connected.
+- **Hide** and the window’s close button leave recovery running. Click the tray icon or launch the app again to bring the same window forward. The browser opens when the dashboard is ready. Quiet startup stays quiet until you ask to open the app. Quitting during recovery asks for confirmation.
+- **Windows setup** applies permissions using Windows security identifiers, including when the service name is unavailable. The GitHub installer workflow uses updated actions.
 
 ## 0.1.7.8 · Windows release · 19 December 2026
 

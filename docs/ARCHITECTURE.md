@@ -79,6 +79,10 @@ Every Convert button opens `ConvertDialog.tsx`; only its Start button posts to `
 
 ## Waiting for approval
 
+Since 0.1.7.11, Windows review jobs can reuse the destination check. A read handle open from the start of the copy check prevents ordinary writes while allowing reads and renames. The worker retains up to 128 such handles in memory. At each rename it compares the saved digest, volume and file IDs, size, last write time and single-link status using open handles. For the final name it denies renames until the backup decision is complete. Reject requests deletion through a handle to that same file. Protection requires a filesystem that honors Windows sharing and stable file IDs. It cannot detect out-of-band storage corruption.
+
+After shutdown, eviction, lost protection or an unsupported operation, a full read is required. A fresh check of the staged file can itself be reused for the final name if protection holds. Recovery always uses the saved digest and a full read. Handles never enter the journal or database.
+
 A job converts and checks the file in the working folder. With manual approval the result is then copied next to the original, compared byte by byte, and named with the converted ending. Until the decision, scans and the folder watcher skip it (`jobs.pending_outputs`). Approval uses the journalled replacement described above. Rejection deletes the waiting file only if its contents still match. A changed or older unverified file remains in place. If the library folder is read-only, the waiting file stays in the working folder.
 
 `POST /api/jobs/ID/open` shows a job's file in Explorer or plays it. The request names a job and never a path, only video files are opened, and it is refused in the service, which has no desktop. There the page offers to copy the path.

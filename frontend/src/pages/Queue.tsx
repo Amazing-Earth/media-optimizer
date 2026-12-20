@@ -1,11 +1,11 @@
-import { ArrowUpToLine, Ban, Check, Copy, FolderOpen, Play, RotateCcw, X } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowUpToLine, Ban, Copy, FolderOpen, Play, RotateCcw } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { api, bytes, historyMessage, type Job, mediaName, type SystemStatus } from '../api'
 import JobSteps, { JobTimes } from '../components/JobSteps'
 import LiveStats from '../components/LiveStats'
 import { Badge, Button, Empty, ErrorNote, Page } from '../components/ui'
 import { MEANING } from '../components/statusLabels'
-import { useKeepOriginals, usePoll } from '../components/hooks'
+import { usePoll } from '../components/hooks'
 
 function FilePath({ job, file, label, canOpen, onError }: { job: Job; file: 'original' | 'converted'; label: string; canOpen: boolean; onError: (m: string | null) => void }) {
   const [copied, setCopied] = useState(false)
@@ -26,7 +26,9 @@ function FilePath({ job, file, label, canOpen, onError }: { job: Job; file: 'ori
 
 export type JobsData = { data: Job[] | null; error: string | null; refresh: () => void }
 
-export function JobList({ url, mode, jobsData, disabled }: { disabled?: boolean; url: string; mode: 'queue' | 'review' | 'history'; jobsData?: JobsData }) {
+export function JobList({ url, mode, jobsData, reviewActions }: {
+  url: string; mode: 'queue' | 'review' | 'history'; jobsData?: JobsData; reviewActions?: (job: Job) => ReactNode
+}) {
   const polled = usePoll(
     () => (jobsData ? Promise.resolve([] as Job[]) : api.get<Job[]>(url)),
     jobsData ? 0 : mode === 'history' ? 10000 : 2000,
@@ -36,10 +38,9 @@ export function JobList({ url, mode, jobsData, disabled }: { disabled?: boolean;
   const refresh = jobsData ? jobsData.refresh : polled.refresh
   const [err, setErr] = useState<string | null>(null)
   const { data: sys } = usePoll(() => mode === 'review' ? api.get<SystemStatus>('/api/system/status') : Promise.resolve(null), 0)
-  const keepOriginals = useKeepOriginals()
   const [pending, setPending] = useState(false)
   const act = async (request: () => Promise<unknown>) => {
-    if (pending || disabled) return
+    if (pending) return
     setPending(true)
     setErr(null)
     try { await request(); refresh() } catch (e) { setErr((e as Error).message) }
@@ -53,7 +54,12 @@ export function JobList({ url, mode, jobsData, disabled }: { disabled?: boolean;
   const trackResult = (j: Job) => j.message?.split('\n').find(l => l.startsWith(TRACKS))?.slice(TRACKS.length)
   const subsResult = (j: Job) => j.message?.split('\n').find(l => l.startsWith(CHECK))?.slice(CHECK.length)
   const rest = (j: Job) => (text(j) ?? '').split('\n').filter(l => !l.startsWith(CHECK) && !l.startsWith(TRACKS) && !l.startsWith(HDR) && !(subsResult(j) && l.startsWith('Subtitles: '))).join('\n')
-  if (!data?.length) return <><ErrorNote error={error ?? err} /><Empty>{mode === 'review' ? 'Nothing waiting for approval.' : mode === 'queue' ? 'The queue is empty.' : 'No finished jobs yet.'}</Empty></>
+  if (error && !data?.length) return <div role="alert" className="space-y-2">
+    <ErrorNote error={error} />
+    <Button onClick={refresh}>Retry loading</Button>
+  </div>
+  if (!data) return <div role="status" className="text-sm text-muted">Loading {mode === 'queue' ? 'conversion queue' : mode}…</div>
+  if (!data.length) return <><ErrorNote error={error ?? err} /><Empty>{mode === 'review' ? 'Nothing waiting for approval.' : mode === 'queue' ? 'The queue is empty.' : 'No finished jobs yet.'}</Empty></>
   return (
     <div className="space-y-2">
       <ErrorNote error={error ?? err} />
@@ -81,9 +87,7 @@ export function JobList({ url, mode, jobsData, disabled }: { disabled?: boolean;
             <div className="flex gap-1.5 shrink-0">
               {mode === 'queue' && j.status === 'queued' && j.id !== data.find(x => x.status === 'queued')?.id &&
                 <Button disabled={pending} title="Move to top" onClick={() => act(() => api.post(`/api/jobs/${j.id}/move`, { before_job_id: data.find(x => x.status === 'queued')?.id }))}><ArrowUpToLine size={14} /></Button>}
-              {mode === 'review' && <>
-                <Button kind="primary" disabled={pending || disabled || !j.content_verified || keepOriginals === undefined} title={keepOriginals ? 'Put the new file in place; the original moves to the recovery folder' : 'Put the new file in place and delete the original for good'} onClick={() => act(() => api.post(`/api/jobs/${j.id}/approve?keep_original=${keepOriginals}`))}><Check size={14} /> {keepOriginals === false ? 'Approve, delete original' : 'Approve'}</Button>
-                <Button disabled={pending || disabled} title={j.content_verified ? 'Discard the verified copy and keep the original' : 'Dismiss this job and leave both files in place'} onClick={() => act(() => api.post(`/api/jobs/${j.id}/reject`))}><X size={14} /> {j.content_verified ? 'Reject' : 'Dismiss'}</Button></>}
+              {mode === 'review' && reviewActions?.(j)}
               {mode === 'queue' && j.status !== 'replacing' &&
                 <Button disabled={pending} kind="danger" title="Cancel" onClick={() => act(() => api.post(`/api/jobs/${j.id}/cancel`))}><Ban size={14} /></Button>}
               {mode === 'history' && (j.replacement_state === 'deferred' || j.replacement_state === 'pending') ?

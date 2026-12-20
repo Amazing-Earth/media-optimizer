@@ -92,7 +92,7 @@ def _run(cmd: list[str], timeout: int, register: Register | None = None,
             rest = []
             for line in proc.stdout:
                 text = line.decode("utf-8", errors="replace").strip()
-                if re.match(r"\w+=", text):  # ffmpeg's progress report
+                if text.startswith("#GUI#progress ") or re.match(r"\w+=", text):
                     on_line(text)
                 else:
                     rest.append(line)

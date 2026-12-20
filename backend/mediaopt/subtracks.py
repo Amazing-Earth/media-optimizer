@@ -11,10 +11,12 @@ import contextlib
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from . import converted, paths, replace, subfetch, tracks
 from . import tracks as tracks_of  # where a local name hides it
@@ -311,6 +313,82 @@ def track_changes(info: MediaInfo, kept: list[int], saved: list[int], outcomes: 
     return text.strip()
 
 
+def _merge_mkv(exe: str, video: Path, target: Path, added: list[Outcome], register, tag: str | None,
+               advance: Callable[[float], None]) -> None:
+    """With sparse original tracks FFmpeg can write entire batches of new cues hours too late."""
+    cmd = [exe, "--gui-mode", "--disable-lacing", "-o", str(target)]
+    with contextlib.ExitStack() as stack:
+        if tag:
+            with tempfile.NamedTemporaryFile(dir=video.parent, suffix=".xml", delete=False) as f:
+                tags = Path(f.name)
+                stack.callback(tags.unlink, missing_ok=True)
+                f.write((f"<Tags><Tag><Targets/><Simple><Name>{converted.TAG}</Name>"
+                         f"<String>{escape(tag)}</String></Simple></Tag></Tags>").encode())
+            cmd += ["--global-tags", str(tags)]
+        cmd.append(str(video))
+        for o in added:
+            cmd += ["--sub-charset", "0:UTF-8", "--language", f"0:{o.language or 'und'}",
+                    "--track-name", f"0:{o.title or UNNAMED}", "--default-track-flag", "0:0",
+                    "--forced-display-flag", f"0:{int(o.forced)}", str(o.file)]
+
+        def update(line: str) -> None:
+            if m := re.match(r"#GUI#progress (\d+)%", line):
+                advance(int(m[1]) / 100)
+        subsync._run(cmd, 4 * 3600, register, update)
+
+
+class _LateSubtitle(SubtitleError):
+    """The track exists but the player will not receive it in time."""
+
+
+def _check_delivery(video: Path, ffprobe_path: str | None, first: int, added: list[Outcome], register,
+                    advance: Callable[[float], None]) -> None:
+    """Check physical packet order. Correct timestamps alone don't make a late packet playable."""
+    exe = find_executable("ffprobe", ffprobe_path)
+    if not exe:
+        raise SubtitleError("ffprobe not found")
+    info, raw = probe(str(video), ffprobe_path)
+    streams = raw["streams"]
+    indexes = [s["index"] for s in streams if s.get("codec_type") == "subtitle"][first:]
+    if len(indexes) != len(added):
+        raise SubtitleError("the new subtitle tracks are missing")
+    video_index = next(s["index"] for s in streams if s.get("codec_type") == "video"
+                       and not (s.get("disposition") or {}).get("attached_pic"))
+    counts = dict.fromkeys(indexes, 0)
+    latest, reported = 0.0, 0.0
+
+    def packet(line: str) -> None:
+        nonlocal latest, reported
+        if not line.startswith("stream_index="):
+            return
+        fields = dict(x.split("=", 1) for x in line.split("|") if "=" in x)
+        index = int(fields["stream_index"])
+        if index != video_index and index not in counts:
+            return
+        if fields.get("pts_time", "N/A") == "N/A":
+            return
+        pts = float(fields["pts_time"])
+        if index == video_index:
+            latest = max(latest, pts)
+            if info.duration_s and latest >= reported + 5:
+                advance(min(1.0, latest / info.duration_s))
+                reported = latest
+        else:
+            # Allow normal video frame reordering, but never minutes of late subtitles.
+            if latest - pts > 2:
+                raise _LateSubtitle(f"subtitle at {pts:.1f}s arrived {latest - pts:.1f}s late")
+            counts[index] += 1
+
+    subsync._run([exe, "-v", "error", "-show_entries", "packet=stream_index,pts_time",
+                  "-of", "compact=p=0", str(video)], 4 * 3600, register, packet)
+    for index, o in zip(indexes, added, strict=True):
+        expected = sum(1 for e in subsync.load_subs(o.file) if not e.is_comment and e.text.strip())
+        if not counts[index] or counts[index] != expected:
+            raise SubtitleError(f"found {counts[index]} of {expected} lines for {o.title}")
+    if not latest:
+        raise SubtitleError("could not check subtitles against video packets")
+
+
 def add_to_video(ffmpeg_path: str | None, ffprobe_path: str | None, video: Path, added: list[Outcome],
                  register, tag: str | None = None, progress=None) -> None:
     """Remux ``video`` with the new tracks at the end and our tag; on failure it is left as it was."""
@@ -345,14 +423,39 @@ def add_to_video(ffmpeg_path: str | None, ffprobe_path: str | None, video: Path,
         cmd += [f"-metadata:s:s:{n}", f"language={o.language or 'und'}", f"-metadata:s:s:{n}", f"title={o.title}",
                 f"-disposition:s:{n}", "forced" if o.forced else "0"]
     start = time.monotonic()
+    multi = video.suffix == ".mkv" and bool(added) and first + len(added) > 1
+    merge = find_executable("mkvmerge") if multi else None
+    share = 0.7 if added else 1.0
+
+    def advance(part: float) -> None:
+        if progress:
+            spent = time.monotonic() - start
+            progress(part, round(spent * (1 - part) / part) if part > 0.01 and spent > 3 else None)
 
     def read(line: str) -> None:
         key, _, value = line.partition("=")
-        if progress and info.duration_s and key == "out_time_us" and value.isdigit():
-            part, spent = min(1.0, int(value) / 1e6 / info.duration_s), time.monotonic() - start
-            progress(part, round(spent * (1 - part) / part) if part > 0.01 and spent > 3 else None)
+        if info.duration_s and key == "out_time_us" and value.isdigit():
+            advance(share * min(1.0, int(value) / 1e6 / info.duration_s))
     try:
-        subsync._run([*cmd, str(target)], 4 * 3600, register, read)
+        # Avoid the known sparse picture-track case up front. Keep FFmpeg's original
+        # packet timings for other files, retrying only if the delivery check catches a delay.
+        use_merge = merge and any(s.codec in tracks.PICTURE_SUBTITLES for s in info.subtitles)
+        if not use_merge:
+            subsync._run([*cmd, str(target)], 4 * 3600, register, read)
+            if added:
+                try:
+                    _check_delivery(target, ffprobe_path, first, added, register,
+                                    lambda part: advance(share + (1 - share) * part))
+                except _LateSubtitle:
+                    if not merge:
+                        raise
+                    target.unlink()
+                    use_merge = True
+                    start = time.monotonic()
+        if use_merge:
+            _merge_mkv(merge, video, target, added, register, tag, lambda part: advance(share * part))
+            _check_delivery(target, ffprobe_path, first, added, register,
+                            lambda part: advance(share + (1 - share) * part))
         for attempt in range(5):
             try:
                 os.replace(target, video)

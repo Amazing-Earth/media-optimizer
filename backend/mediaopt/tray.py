@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 import winreg
+from collections.abc import Callable
 from pathlib import Path
 
 import pywintypes
@@ -37,6 +38,7 @@ import winerror
 from win32com.shell import shell, shellcon
 
 from .config import Settings
+from .startup_window import StartupWindow
 
 _local_open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
@@ -45,6 +47,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # Task Manager's switch
 STOP_SECONDS = 60
 _ICON_EVENT, _REFRESH = win32con.WM_USER + 20, win32con.WM_USER + 21
+_OPEN_REQUEST = win32con.WM_APP + 1
 _MESSAGE_CLICKED = win32con.WM_USER + 5
 _OPEN, _PAUSE, _STARTUP, _MODE, _QUIT = 1, 2, 3, 4, 5
 
@@ -84,6 +87,8 @@ class Runner:
         self.command = command or [str(Path(sys.executable).with_name("MediaOptimizer.exe")), "run"]
         self.process: subprocess.Popen | None = None
         self._restarts: list[float] = []
+        self.progress: tuple[str, int, int] | None = None
+        self.notify: Callable[[], None] | None = None
 
     def status(self) -> dict | None:
         """What the app says about itself, or None if it does not answer."""
@@ -99,8 +104,29 @@ class Runner:
         _local_open(request, timeout=10).close()
 
     def start(self) -> None:
-        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, creationflags=0x08000000)  # no window
+        self.progress = None
+        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, creationflags=0x08000000,
+                                        env=dict(os.environ, MEDIAOPT_TRAY_PROGRESS="1"))
+        threading.Thread(target=self._read_progress, args=(self.process,), daemon=True).start()
+
+    def _read_progress(self, child: subprocess.Popen) -> None:
+        # This private pipe belongs to this launch. Old or partial records cannot survive a restart.
+        with child.stdout as stream:
+            for line in stream:
+                if child is not self.process:
+                    return
+                try:
+                    title, done, total = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if (not isinstance(title, str) or type(done) is not int or type(total) is not int
+                        or not 0 <= done <= total):
+                    continue
+                self.progress = (title, done, total)
+                if self.notify:
+                    with contextlib.suppress(pywintypes.error):
+                        self.notify()
 
     def wait_until_ready(self, seconds: float = 60) -> dict | None:
         end = time.monotonic() + seconds
@@ -179,6 +205,8 @@ class Tray:
         self.settings, self.runner = settings, runner
         self.last: dict | None = None
         self.busy = False
+        self.pending_open = False
+        self.startup: StartupWindow | None = None
         self._stop = threading.Event()
         self._taskbar = win32gui.RegisterWindowMessage("TaskbarCreated")  # Explorer started again
         wc = win32gui.WNDCLASS()
@@ -186,9 +214,13 @@ class Tray:
         wc.lpfnWndProc = {
             win32con.WM_DESTROY: self._destroyed, win32con.WM_CLOSE: self._closed, win32con.WM_COMMAND: self._command,
             win32con.WM_QUERYENDSESSION: lambda *_: 1, win32con.WM_ENDSESSION: self._signed_out,
-            _ICON_EVENT: self._clicked, _REFRESH: self._refresh, self._taskbar: self._show}
+            _ICON_EVENT: self._clicked, _REFRESH: self._refresh, _OPEN_REQUEST: self._request_open,
+            self._taskbar: self._show}
         win32gui.RegisterClass(wc)
         self.window = win32gui.CreateWindow(window_class, TITLE, 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
+        self._window_class = window_class
+        self.startup_failed = False
+        self.runner.notify = lambda: win32gui.PostMessage(self.window, _REFRESH, 0, 0)
         self._image = self._load_image()
         self._shown = False
         self._show()
@@ -207,6 +239,10 @@ class Tray:
         return win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
 
     def _tip(self) -> str:
+        if not self.last and self.runner.progress and not self.startup_failed:
+            _, done, total = self.runner.progress
+            percent = f" {done * 100 // total}%" if total else ""
+            return f"{TITLE} · Checking interrupted work{percent}"
         return f"{TITLE}: {'starting' if self.busy else summary(self.last)}"[:127]
 
     def _show(self, *_):
@@ -222,6 +258,14 @@ class Tray:
         return 0
 
     def _refresh(self, *_):
+        if self.last:
+            self.runner.progress = None
+            if self.startup:
+                self.startup.hide()
+            if self.pending_open:
+                self.open()
+        elif self.startup:
+            self.startup.update(self.runner.progress, self.startup_failed)
         if self._shown:
             try:
                 win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, (self.window, 0, win32gui.NIF_TIP, 0, 0, self._tip()))
@@ -242,10 +286,14 @@ class Tray:
             if self.busy:
                 continue
             if not self.runner.restart_if_ended():
+                self.startup_failed = True
+                win32gui.PostMessage(self.window, _REFRESH, 0, 0)
                 self.balloon("The app stopped and does not start again. Details are in "
                              f"{self.settings.logs_dir / 'app.log'}")
                 return
             self.last = self.runner.status()
+            if self._stop.is_set():
+                return
             win32gui.PostMessage(self.window, _REFRESH, 0, 0)
 
     # ---- using -----------------------------------------------------------
@@ -253,8 +301,23 @@ class Tray:
     def is_service(self) -> bool:
         return bool(self.last and self.last.get("service"))
 
+    def _request_open(self, *_):
+        self.open()
+        return 0
+
     def open(self) -> None:
-        os.startfile(self.runner.url)
+        if self.last:
+            self.pending_open = False
+            os.startfile(self.runner.url)
+            return
+        self.pending_open = True
+        try:
+            if not self.startup:
+                self.startup = StartupWindow(self._window_class, self._image)
+            self.startup.update(self.runner.progress, self.startup_failed)
+            self.startup.show()
+        except (OSError, pywintypes.error):
+            self.balloon("Media Optimizer is starting. Please wait for the dashboard to open.")
 
     def _clicked(self, _window, _message, _w, event):
         if event in (win32con.WM_LBUTTONUP, _MESSAGE_CLICKED):
@@ -264,7 +327,8 @@ class Tray:
         return 0
 
     def _menu(self) -> None:
-        self.last = self.runner.status()
+        if not self.busy and self.last:
+            self.last = self.runner.status()
         paused = bool(self.last and self.last.get("paused"))
         menu = win32gui.CreatePopupMenu()
 
@@ -315,7 +379,10 @@ class Tray:
             return False
 
     def _ask_quit(self) -> None:
-        if not self.is_service and self._converting() and not _ask(
+        if not self.last and (self.runner.progress or self.busy) and not self.startup_failed:
+            if not _ask("Startup is still in progress. Quitting can restart recovery next time.\n\nQuit anyway?"):
+                return
+        elif not self.is_service and self._converting() and not _ask(
                 "A video is being converted. If you quit now, it starts again from the beginning the next time.\n\n"
                 "Quit anyway?"):
             return
@@ -392,6 +459,8 @@ class Tray:
 
     def _destroyed(self, *_):
         self._stop.set()
+        if self.startup:
+            self.startup.destroy()
         if self._shown:
             try:
                 win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.window, 0))
@@ -462,8 +531,13 @@ def main(arguments: list[str]) -> None:
     lock = _already_running(window_class)
     if not lock:
         if not quiet:
-            runner.wait_until_ready()
-            os.startfile(runner.url)
+            # Forward repeated launches to the existing icon instead of opening a dead URL.
+            for _ in range(100):
+                window = win32gui.FindWindow(window_class, TITLE)
+                if window:
+                    win32gui.PostMessage(window, _OPEN_REQUEST, 0, 0)
+                    break
+                time.sleep(0.1)
         return None
     if not (running := runner.status()):
         from .movein import bring_in_mine
@@ -474,16 +548,19 @@ def main(arguments: list[str]) -> None:
                   f"were. The app starts without them.\n\n{type(e).__name__}: {e}", win32con.MB_ICONWARNING)
         runner.start()
     tray = Tray(settings, runner, window_class)
+    tray.last = running
     tray.busy = not running
+    if not quiet:
+        tray.open()
 
     def ready() -> None:
         tray.last = running or runner.wait_until_ready()
+        if tray._stop.is_set():
+            return
         tray.busy = False
         win32gui.PostMessage(tray.window, _REFRESH, 0, 0)
-        if tray.last and not quiet:
-            tray.open()
-        elif not tray.last:
-            tray.balloon(f"The app does not answer. Details are in {settings.logs_dir / 'app.log'}")
+        if not tray.last and not runner.progress:
+            tray.balloon(f"Still waiting for Media Optimizer. Details are in {settings.logs_dir / 'app.log'}")
         tray.watch()
     threading.Thread(target=ready, daemon=True).start()
     win32gui.PumpMessages()

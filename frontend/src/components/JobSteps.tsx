@@ -19,7 +19,7 @@ export function JobTimes({ job }: { job: Job }) {
 
 /** Where a running conversion is: the steps, how far the current one is, and the time left for it. */
 export default function JobSteps({ job, onDone, onError }: { job: Job; onDone?: () => void; onError?: (m: string) => void }) {
-  const steps = ['Prepare', ...(job.checks_subtitles || job.checking || job.steps.some(s => s.name === 'subtitles') ? ['Check subtitles'] : []), 'Convert', 'Verify', 'Save', ...(job.asks_first ? ['Your approval'] : [])]
+  const steps = ['Prepare', ...(job.checks_subtitles || job.checking || job.steps.some(s => s.name === 'subtitles') ? ['Check subtitles'] : []), 'Convert', 'Verify', 'Save', ...(job.asks_first && job.status !== 'replacing' ? ['Your approval'] : [])]
   const running = job.steps.find(s => s.running)
   const now = running ? NAMES[running.name] : job.checking ? 'Check subtitles' : ({ preparing: 'Prepare', converting: 'Convert' } as Record<string, string>)[job.status] ?? 'Verify'
   const at = steps.indexOf(now)

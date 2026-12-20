@@ -72,6 +72,104 @@ def test_started_again_but_not_for_ever(runner):
 
 
 @windows
+@pytest.mark.parametrize("requested", [True, False])
+def test_delayed_start_opens_once_if_requested(monkeypatch, requested):
+    from unittest.mock import Mock
+
+    from mediaopt import tray
+
+    icon = tray.Tray.__new__(tray.Tray)
+    icon.window, icon.busy, icon._stop = 1, False, Mock()
+    icon._stop.wait.side_effect = [False, False, False, True]
+    icon._stop.is_set.return_value = False
+    icon.runner = Mock()
+    icon.runner.status.side_effect = [None, {"workers_running": True}, {"workers_running": True}]
+    icon._shown, icon.last, icon.startup_failed = False, None, False
+    icon.pending_open = requested
+    icon.startup = Mock() if requested else None
+    icon.runner.progress = ("A movie", 512, 1024)
+    opened = []
+    monkeypatch.setattr(tray.os, "startfile", opened.append)
+    monkeypatch.setattr(tray.win32gui, "PostMessage", lambda *_: icon._refresh())
+    if requested:
+        icon._request_open()
+        icon._request_open()
+        assert not opened
+        assert icon.startup.show.call_count == 2
+    icon.watch()
+    assert len(opened) == int(requested)
+    assert not icon.pending_open
+
+
+@windows
+def test_repeated_launch_forwards_to_tray(monkeypatch, tmp_path):
+    from mediaopt import tray
+
+    monkeypatch.setenv("MEDIAOPT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(tray, "_already_running", lambda *_: None)
+    monkeypatch.setattr(tray.win32gui, "FindWindow", lambda *_: 42)
+    monkeypatch.setattr(tray.os, "startfile", lambda *_: pytest.fail("opened before ready"))
+    messages = []
+    monkeypatch.setattr(tray.win32gui, "PostMessage", lambda *args: messages.append(args))
+    tray.main([])
+    tray.main(["--quiet"])
+    assert messages == [(42, tray._OPEN_REQUEST, 0, 0)]
+
+
+@windows
+def test_recovery_quit_requires_confirmation(monkeypatch):
+    from unittest.mock import Mock
+
+    from mediaopt import tray
+
+    icon = tray.Tray.__new__(tray.Tray)
+    icon.last, icon.startup_failed, icon.runner = None, False, Mock()
+    icon.runner.progress = ("Test movie", 0, 10)
+    monkeypatch.setattr(tray, "_ask", lambda *_: False)
+    monkeypatch.setattr(tray.win32gui, "PostMessage", lambda *_: pytest.fail("closed during recovery"))
+    icon._ask_quit()
+
+
+@windows
+def test_startup_window_tracks_bytes_and_hides_without_exit():
+    from mediaopt.startup_window import StartupWindow, gui, wc
+
+    popup = StartupWindow(f"MediaOptTest{os.getpid()}", gui.LoadIcon(0, wc.IDI_APPLICATION))
+    try:
+        popup.update(("Film & TV", 2**30, 4 * 2**30))
+        assert "interrupted" in gui.GetWindowText(popup.heading)
+        assert gui.GetWindowText(popup.detail) == "Film & TV"
+        assert "25%" in gui.GetWindowText(popup.count)
+        assert gui.SendMessage(popup.bar, wc.WM_USER + 8, 0, 0) == 25
+        gui.SendMessage(popup.window, wc.WM_CLOSE, 0, 0)
+        assert gui.IsWindow(popup.window) and not gui.IsWindowVisible(popup.window)
+    finally:
+        popup.destroy()
+
+
+@windows
+def test_recovery_pipe_from_real_child(runner, tmp_path, monkeypatch):
+    from test_replacement_safety import _pending
+
+    from mediaopt import jobs
+    from mediaopt.db import Database
+
+    monkeypatch.setenv("MEDIAOPT_NO_WORKERS", "0")
+    settings = config.Settings()
+    settings.ensure_dirs()
+    db = Database(settings.db_path)
+    db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('daily_update_checks','false')")
+    jid, original, output = _pending(tmp_path, db)
+    db.execute("UPDATE media_files SET title='A test movie'")
+    jobs.set_status(db, jid, "replacing")
+    db.close()
+    runner.start()
+    assert runner.wait_until_ready()
+    assert runner.progress == ("A test movie", output.stat().st_size, output.stat().st_size)
+    assert original.read_bytes() == b"original-Movie"
+
+
+@windows
 def test_summary():
     from mediaopt.tray import summary
     assert summary(None) == "not answering"
@@ -307,6 +405,7 @@ def test_changing_from_the_icon(monkeypatch, tmp_path, service_now, allowed):
             return {"service": service_now != allowed, "workers_running": True}
     t = tray.Tray.__new__(tray.Tray)
     t.settings, t.runner, t.window, t._shown, t.busy = config.Settings(data_dir=tmp_path), FakeRunner(), 0, False, False
+    t.startup, t.pending_open = None, False
     t.last = {"service": service_now}
     monkeypatch.setattr(tray, "_ask", lambda *a: True)
     monkeypatch.setattr(tray, "_tell", lambda text, *a: seen.append(text))

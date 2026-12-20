@@ -39,6 +39,21 @@ def test_copy_counts_writing_and_reading_back(tmp_path, small_chunks):
     assert half[0] == 0.5
 
 
+def test_review_reports_both_checks_beside_the_original(tmp_path, small_chunks):
+    original, output = tmp_path / "movie.mkv", tmp_path / "converted.mkv"
+    original.write_bytes(b"original")
+    converted = os.urandom(5500)
+    output.write_bytes(converted)
+    before, seen = original.stat(), Seen()
+    replace.Replacer(tmp_path / "journal").replace(
+        7, str(original), str(output), "auto_replace", before.st_size, before.st_mtime_ns,
+        progress=seen, expected_digest=replace.sha256_file(str(output)))
+    seen.check()
+    assert any(0 < part < 0.5 and text.startswith("Checking the converted file") for part, _, text in seen.calls)
+    assert any(0.5 < part < 1 and text.startswith("Checking the replacement") for part, _, text in seen.calls)
+    assert original.read_bytes() == converted
+
+
 def test_speed_and_time_left(monkeypatch):
     seen, now = Seen(), [0.0]
     monkeypatch.setattr(replace.time, "monotonic", lambda: now[0])

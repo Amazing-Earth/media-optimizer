@@ -160,8 +160,9 @@ def test_reject_removes_only_the_converted_file(app_env, library):
 
 @needs_engines
 def test_changed_result_is_not_put_in_place(app_env, library):
-    _, client, _, m, job, out = _waiting(app_env, library)
+    app, client, _, m, job, out = _waiting(app_env, library)
     before = Path(m["path"]).read_bytes()
+    app.state.pool._take_review(job["id"]).close()  # simulate losing the Windows write guard
     with open(out, "ab") as f:
         f.write(b"x")
     r = client.post(f"/api/jobs/{job['id']}/approve")

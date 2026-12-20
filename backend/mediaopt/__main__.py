@@ -74,8 +74,16 @@ def _run_hidden() -> None:
     settings = Settings()
     settings.ensure_dirs()
     pipe = sys.stdin.buffer
+    progress = sys.stdout if os.environ.pop("MEDIAOPT_TRAY_PROGRESS", "") == "1" else None
     log_to_file(settings.logs_dir / "app.log")
     server = make_server(settings)
+    if progress is not None:
+        import json
+
+        def report(title: str, done: int, total: int) -> None:
+            print(json.dumps([title, done, total]), file=progress, flush=True)
+
+        server.config.app.state.pool.on_recovery = report
 
     def wait() -> None:
         pipe.read()
