@@ -28,7 +28,7 @@ jobs:
           python -m pytest -q
       - name: Build
         run: ./scripts/build-installer.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: installer
           path: build/installer/*.exe
