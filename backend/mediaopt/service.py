@@ -22,6 +22,8 @@ import time
 import pywintypes
 import servicemanager
 import win32api
+import win32con
+import win32security
 import win32service
 import win32serviceutil
 import win32ts
@@ -98,15 +100,29 @@ def _service_sid() -> str:
     return "S-1-5-80-" + "-".join(map(str, parts))
 
 
-def _people() -> set[str]:
-    """Who is installing. The administrator who said yes can be someone else than the person signed in."""
+def _process_sid() -> str:
+    """The current account may have a valid token but no resolvable name on a hosted runner."""
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
+        sid = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+        return win32security.ConvertSidToStringSid(sid)
+    finally:
+        token.Close()
+
+
+def _people_sids() -> set[str]:
+    """Include a different interactive user when an administrator approves setup for them."""
+    users = {_process_sid()}
     here = win32ts.WTS_CURRENT_SERVER_HANDLE
     session = win32ts.ProcessIdToSessionId(os.getpid())
-    name, domain = (win32ts.WTSQuerySessionInformation(here, session, x)
-                    for x in (win32ts.WTSUserName, win32ts.WTSDomainName))
-    users = {win32api.GetUserNameEx(win32api.NameSamCompatible)}
+    name = win32ts.WTSQuerySessionInformation(here, session, win32ts.WTSUserName)
     if name:
-        users.add(f"{domain}\\{name}" if domain else name)
+        domain = win32ts.WTSQuerySessionInformation(here, session, win32ts.WTSDomainName)
+        account = f"{domain}\\{name}" if domain else name
+        if account.casefold() != win32api.GetUserNameEx(win32api.NameSamCompatible).casefold():
+            # Resolve before changing any permissions. Never silently omit a second user.
+            sid = win32security.LookupAccountName(None, account)[0]
+            users.add(win32security.ConvertSidToStringSid(sid))
     return users
 
 
@@ -118,7 +134,7 @@ def _protect_data_folder() -> None:
     def apply(*args):
         subprocess.run([tool, str(settings.data_dir), *args, "/L"], check=True, capture_output=True,
                        creationflags=0x08000000)
-    writers = [f"*{_service_sid()}", *sorted(_people())]
+    writers = [f"*{sid}" for sid in sorted({_service_sid(), *_people_sids()})]
     grants = ["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", *(f"{user}:(OI)(CI)M" for user in writers)]
     apply("/inheritance:r", "/grant:r", *grants)
     apply("/grant:r", *grants, "/T")

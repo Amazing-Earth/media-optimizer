@@ -126,10 +126,41 @@ def test_one_data_folder(monkeypatch):
 
 @windows
 def test_the_service_account_is_known_beforehand():
-    from mediaopt.service import NAME, _people, _service_sid
+    from mediaopt.service import NAME, _people_sids, _process_sid, _service_sid
     out = subprocess.run(["sc", "showsid", NAME], capture_output=True, text=True).stdout
     assert _service_sid() in re.findall(r"S-1-5-80-[\d-]+", out)
-    assert any(p.lower().endswith("\\" + os.environ["USERNAME"].lower()) for p in _people())
+    assert _process_sid() in _people_sids()
+
+
+@windows
+@pytest.mark.parametrize("session_user", ["", "RunnerAdmin"])
+def test_installer_needs_no_account_lookup_for_itself(monkeypatch, session_user):
+    from mediaopt import service
+
+    ts = service.win32ts
+    info = {ts.WTSUserName: session_user, ts.WTSDomainName: "BUILD"}
+    monkeypatch.setattr(ts, "WTSQuerySessionInformation", lambda server, session, key: info[key])
+    monkeypatch.setattr(service.win32api, "GetUserNameEx", lambda fmt: r"build\runneradmin")
+    monkeypatch.setattr(service.win32security, "LookupAccountName", lambda *_: pytest.fail("unexpected name lookup"))
+    assert service._people_sids() == {service._process_sid()}
+
+
+@windows
+def test_installer_keeps_separate_interactive_user(monkeypatch):
+    from mediaopt import service
+
+    ts = service.win32ts
+    info = {ts.WTSUserName: "viewer", ts.WTSDomainName: "LAB"}
+    monkeypatch.setattr(ts, "WTSQuerySessionInformation", lambda server, session, key: info[key])
+    monkeypatch.setattr(service.win32api, "GetUserNameEx", lambda fmt: r"LAB\admin")
+    viewer = "S-1-5-21-100-101-102-103"
+
+    def lookup(server, account):
+        assert server is None and account == r"LAB\viewer"
+        return service.win32security.ConvertStringSidToSid(viewer), "LAB", 1
+
+    monkeypatch.setattr(service.win32security, "LookupAccountName", lookup)
+    assert service._people_sids() == {service._process_sid(), viewer}
 
 
 @windows
@@ -185,11 +216,22 @@ def test_data_folder_rights(tmp_path, monkeypatch):
     service._protect_data_folder()
     assert child.read_text() == "existing data"
     child.write_text("still mine")
-    rights = subprocess.run([tool, str(child)], capture_output=True, text=True).stdout
-    user = os.environ["USERNAME"].lower()
-    assert re.search(re.escape(user) + r":.*\(M\)", rights.lower().replace("(m)", "(M)"))
-    assert "MediaOptimizer:" in rights or service._service_sid() in rights
-    assert not re.search(r"(S-1-5-32-545|Users):.*\(RX\)", rights)
+    # Check the actual ACL even when Windows cannot display the account name.
+    import ntsecuritycon as rights
+    import win32security as security
+
+    descriptor = security.GetFileSecurity(str(child), security.DACL_SECURITY_INFORMATION)
+    acl = descriptor.GetSecurityDescriptorDacl()
+    grants = {}
+    for index in range(acl.GetAceCount()):
+        (kind, _), mask, sid = acl.GetAce(index)
+        if kind == security.ACCESS_ALLOWED_ACE_TYPE:
+            key = security.ConvertSidToStringSid(sid)
+            grants[key] = grants.get(key, 0) | mask
+    modify = rights.FILE_GENERIC_READ | rights.FILE_GENERIC_WRITE | rights.FILE_GENERIC_EXECUTE | rights.DELETE
+    for writer in {service._process_sid(), service._service_sid()}:
+        assert grants[writer] & modify == modify
+    assert "S-1-5-32-545" not in grants
 
 
 @windows
