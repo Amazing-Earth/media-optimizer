@@ -14,15 +14,16 @@ from __future__ import annotations
 import hashlib
 import os
 import struct
-import subprocess
 import sys
 import threading
 import time
 
+import ntsecuritycon as rights
 import pywintypes
 import servicemanager
 import win32api
 import win32con
+import win32file
 import win32security
 import win32service
 import win32serviceutil
@@ -130,17 +131,57 @@ def _protect_data_folder() -> None:
     """Keep explicit grants for custom service identities and remove legacy broad read access."""
     settings = Settings()
     settings.ensure_dirs()
-    tool = os.path.join(win32api.GetSystemDirectory(), "icacls.exe")
-    def apply(*args):
-        subprocess.run([tool, str(settings.data_dir), *args, "/L"], check=True, capture_output=True,
-                       creationflags=0x08000000)
-    writers = [f"*{sid}" for sid in sorted({_service_sid(), *_people_sids()})]
-    grants = ["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", *(f"{user}:(OI)(CI)M" for user in writers)]
-    apply("/inheritance:r", "/grant:r", *grants)
-    apply("/grant:r", *grants, "/T")
-    # icacls skips inheritable grants on existing files that have inheritance disabled.
-    apply("/grant", *(f"{user}:M" for user in writers), "/T")
-    apply("/remove:g", "*S-1-5-32-545", "/T")
+    # On clean machines the service SID can be unmapped. Set permissions without resolving names.
+    modify = rights.FILE_GENERIC_READ | rights.FILE_GENERIC_WRITE | rights.FILE_GENERIC_EXECUTE | rights.DELETE
+    grants = {sid: modify for sid in {_service_sid(), *_people_sids()}}
+    grants.update({"S-1-5-18": rights.FILE_ALL_ACCESS, "S-1-5-32-544": rights.FILE_ALL_ACCESS})
+
+    def protect(path, root=False):
+        # Open the entry itself. Refuse links and junctions in the elevated data tree.
+        handle = win32file.CreateFile(
+            str(path), win32con.READ_CONTROL | win32con.WRITE_DAC,
+            win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE, None, win32con.OPEN_EXISTING,
+            win32con.FILE_FLAG_BACKUP_SEMANTICS | 0x00200000, None)  # FILE_FLAG_OPEN_REPARSE_POINT
+        try:
+            file_info = win32file.GetFileInformationByHandle(handle)
+            flags = file_info[0]
+            if flags & win32con.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise OSError(f"Unexpected link in data folder: {path}")
+            folder = flags & win32con.FILE_ATTRIBUTE_DIRECTORY
+            if not folder and file_info[7] > 1:
+                raise OSError(f"Unexpected hard link in data folder: {path}")
+            info = win32security.DACL_SECURITY_INFORMATION
+            desc = win32security.GetSecurityInfo(handle, win32security.SE_FILE_OBJECT, info)
+            acl = desc.GetSecurityDescriptorDacl()
+            if acl is None:
+                acl = win32security.ACL()
+            for index in reversed(range(acl.GetAceCount())):
+                (kind, attrs), _, sid, *_ = acl.GetAce(index)
+                if attrs & win32security.INHERITED_ACE:
+                    if root:
+                        acl.DeleteAce(index)
+                elif kind == win32security.ACCESS_ALLOWED_ACE_TYPE:
+                    key = win32security.ConvertSidToStringSid(sid)
+                    if key in grants or key == "S-1-5-32-545":
+                        acl.DeleteAce(index)
+            inherit = win32security.OBJECT_INHERIT_ACE | win32security.CONTAINER_INHERIT_ACE
+            acl.SetEntriesInAcl([{
+                "AccessPermissions": mask, "AccessMode": win32security.GRANT_ACCESS,
+                "Inheritance": inherit if folder else 0,
+                "Trustee": {"TrusteeForm": win32security.TRUSTEE_IS_SID,
+                            "TrusteeType": win32security.TRUSTEE_IS_UNKNOWN,
+                            "Identifier": win32security.ConvertStringSidToSid(key)},
+            } for key, mask in grants.items()])
+            if root:
+                info |= win32security.PROTECTED_DACL_SECURITY_INFORMATION
+            win32security.SetSecurityInfo(handle, win32security.SE_FILE_OBJECT, info, None, None, acl, None)
+            if folder:
+                for child in path.iterdir():
+                    protect(child)
+        finally:
+            handle.Close()
+
+    protect(settings.data_dir, root=True)
 
 
 def _install(scm, handle) -> None:
@@ -203,7 +244,7 @@ def change_mode(mode: str) -> None:
         command("remove")
         try:
             _protect_data_folder()
-        except (OSError, pywintypes.error, subprocess.CalledProcessError) as e:
+        except (OSError, pywintypes.error) as e:
             sys.exit(f"could not prepare the data folder: {e}")
 
 
@@ -232,5 +273,5 @@ def command(action: str) -> None:
             _stop(handle)
             if action == "remove":
                 win32service.DeleteService(handle)
-    except (pywintypes.error, RuntimeError, subprocess.CalledProcessError) as e:
+    except (pywintypes.error, RuntimeError, OSError) as e:
         sys.exit(f"service {action} failed: {getattr(e, 'strerror', None) or e}")

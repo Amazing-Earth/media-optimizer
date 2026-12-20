@@ -203,6 +203,25 @@ def test_the_notice_can_only_be_cleared(app_env):
 
 
 @windows
+def test_data_folder_rights_for_unregistered_service(tmp_path, monkeypatch):
+    from mediaopt import service
+
+    monkeypatch.setenv("MEDIAOPT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(service, "NAME", "MediaOptimizerUnregisteredTestService")
+    security = service.win32security
+    service._protect_data_folder()
+    child = tmp_path / "data" / "fresh.txt"
+    child.write_text("inherited")
+    for _ in range(2):
+        desc = security.GetFileSecurity(str(child), security.DACL_SECURITY_INFORMATION)
+        acl = desc.GetSecurityDescriptorDacl()
+        assert any(security.ConvertSidToStringSid(acl.GetAce(i)[2]) == service._service_sid()
+                   for i in range(acl.GetAceCount()))
+        service._protect_data_folder()
+    assert child.read_text() == "inherited"
+
+
+@windows
 def test_data_folder_rights(tmp_path, monkeypatch):
     """The person signed in and the service may both write, so that changing between them needs no repair."""
     from mediaopt import service
