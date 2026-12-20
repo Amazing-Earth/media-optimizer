@@ -4,11 +4,12 @@ Automated tests live in `backend/tests`. End-to-end tests use real HandBrakeCLI,
 
 ## Windows 0.1.7.8
 
-On 19 December 2026 all 120 targeted Python checks and 7 frontend checks passed. The backend selection covered updates, static files, packaging, startup, savings, imports and folder monitoring. The full conversion suite was not repeated.
+On 19 December 2026 all 120 targeted Python checks and 8 frontend checks passed. The backend selection covered updates, static files, packaging, startup, savings, imports and folder monitoring. The full conversion suite was not repeated.
 
 * Simulated time covered 24 hours, restart, missed checks and manual reset. Tests also covered concurrent callers, opt-out, invalid settings, rate limits, timeouts, offline errors, redirects, malformed tags, drafts and prereleases.
 * Headless Edge checked 13 routes, a simulated newer release, the green indicator, saved preferences, manual retry and mobile controls. A packaged process with a temporary database checked GitHub before a browser was opened. Opening Upgrade reused that result. No public release was available. No live download, installation or Windows service switch was tested.
-* Ruff, Oxlint, TypeScript, Vite and both Inno Setup variants passed. Vite warned about a 506.17 kB JavaScript bundle. Starlette emitted its existing HTTPX client deprecation warning. All 68 staged inputs matched. The unsigned Windows setup is 31,327,280 bytes with SHA-256 `ec8975bdb988b52bdbb8c2029c7b811d50aa001b66c9e0183d5907fe78a7c96f`.
+* On the final packaged 0.1.7.8 build, Edge simulated a 0.1.7.9 release and verified the banner on desktop and mobile. Clicking it opened the expected GitHub tag page in a new tab. Upgrade used the same link. Neither link started an installer download.
+* Ruff, Oxlint, TypeScript, Vite and both Inno Setup variants passed. Vite warned about a 506.14 kB JavaScript bundle. Starlette emitted its existing HTTPX client deprecation warning. All 68 staged inputs matched. The unsigned Windows setup is 31,324,841 bytes with SHA-256 `600e395709c63e76719d80017f86a079d05d57deb42c74589301eb08efd4310b`.
 
 ## Windows 0.1.7.7
 

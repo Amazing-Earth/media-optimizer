@@ -22,9 +22,9 @@ Right-click the icon to pause, quit, switch *Start with Windows* on or off, or c
 
 ## Upgrading
 
-Starting with 0.1.7.8, Media Optimizer checks [GitHub releases](https://github.com/Amazing-Earth/media-optimizer/releases) on startup when due and every 24 hours while the app or Windows service runs. The browser can be closed. A missed check runs at the next start. Restarts and multiple browser tabs share the last result, including failures. A green dot on **Upgrade** means a newer public version is available.
+Starting with 0.1.7.8, Media Optimizer checks [GitHub releases](https://github.com/Amazing-Earth/media-optimizer/releases) on startup when due and every 24 hours while the app or Windows service runs. The browser can be closed. A missed check runs at the next start. Restarts and multiple browser tabs share the last result, including failures. A banner shows the new version and a link to its GitHub release page. A green dot also appears on **Upgrade**.
 
-Select **Upgrade** above the account and version, or under Application on System Status on narrow screens. Clear **Check GitHub daily** to disable scheduled checks. **Check now** works even with daily checks off and resets the 24-hour timer. The check ignores local builds, drafts and prereleases. Choose **Download Windows installer** when available. Run it yourself when your jobs have finished. A local build can be newer than GitHub.
+Select **Upgrade** above the account and version, or under Application on System Status on narrow screens. Clear **Check GitHub daily** to disable scheduled checks. **Check now** works even with daily checks off and resets the 24-hour timer. The check ignores local builds, drafts and prereleases. Choose **Download on GitHub** to open the release page. Under **Assets**, select the Windows file ending in `-setup.exe`. Run it when your jobs have finished. A local build can be newer than GitHub.
 
 Before upgrading, finish pending file recovery in History and preserve any staged files, journals and backups. Run the newer setup over the existing installation. It asks to close the app, replaces the program and starts it again. Settings, history and the way it runs are kept. A conversion that was running starts again from the beginning. Before the database changes structure, a copy is saved in `C:\ProgramData\MediaOptimizer\backups`; the last five are kept.
 

@@ -1,10 +1,11 @@
 import {
-  Activity, Captions, CheckCircle2, Cog, Film, FolderTree, Gauge, History, LayoutDashboard,
+  Activity, ArrowUpCircle, Captions, CheckCircle2, Cog, ExternalLink, Film, FolderTree, Gauge, History, LayoutDashboard,
   Layers, ListOrdered, Moon, RefreshCw, ScrollText, Server, Settings, SlidersHorizontal, Sun, Tv,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { api, type SystemStatus } from '../api'
+import { releaseStatus } from '../releases'
 import AppInfo from './AppInfo'
 import { Button } from './ui'
 import Welcome from './Welcome'
@@ -52,6 +53,7 @@ export default function Layout() {
   }, [light])
 
   const counts = sys?.counts
+  const update = sys?.updates && releaseStatus(sys.version, sys.updates)
   const staleUi = !!(clientHash && sys?.ui_hash && clientHash !== sys.ui_hash)
   const port = typeof window !== 'undefined' && window.location.port ? `:${window.location.port}` : ''
 
@@ -115,6 +117,15 @@ export default function Layout() {
         ))}
       </nav>
       <main className="flex-1 min-w-0 max-md:pb-14 flex flex-col">
+        {!staleUi && update?.release && (
+          <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 md:px-6 py-2 bg-good/10 border-b border-good/30 text-sm shrink-0">
+            <span className="flex items-center gap-2 font-medium"><ArrowUpCircle size={16} className="text-good" />{update.message}</span>
+            <a className="inline-flex items-center gap-1 font-medium text-accent underline underline-offset-2"
+              href={update.release} target="_blank" rel="noopener noreferrer">
+              {update.action}<ExternalLink size={14} />
+            </a>
+          </div>
+        )}
         {staleUi && (
           <div role="status" className="flex flex-wrap items-center justify-between gap-2 px-6 py-2 bg-accent/15 border-b border-accent/40 text-sm shrink-0">
             <span>Media Optimizer was updated. Reload to use the new interface.</span>

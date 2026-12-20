@@ -14,7 +14,7 @@ export type UpdateStatus = {
 export type ReleaseResult = {
   message: string
   release?: string
-  download?: string
+  action?: 'Download on GitHub' | 'View release on GitHub'
 }
 
 // Installer versions use four numbers. Compare components so 0.1.7.10 follows 0.1.7.9.
@@ -46,8 +46,11 @@ export function compareRelease(current: string, data: unknown): ReleaseResult {
   // Always build links from our project address, never a URL supplied in the response.
   const found = 'assets' in data && Array.isArray(data.assets) &&
     data.assets.some(asset => asset?.name === name && asset.state === 'uploaded' && asset.size > 0)
-  if (!found) return { message: `Version ${number} is available. Check the release page for Windows setup.`, release }
-  return { message: `Version ${number} is available.`, release, download: `${releases}/download/${tag}/${name}` }
+  return {
+    message: `Version ${number} is available.`,
+    release,
+    action: found ? 'Download on GitHub' : 'View release on GitHub',
+  }
 }
 
 export function releaseStatus(current: string, status: UpdateStatus): ReleaseResult {

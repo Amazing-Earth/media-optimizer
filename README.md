@@ -73,7 +73,7 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 
 The Movies minimum starts at 20% and is saved in this browser. “Last run” uses a previous result for the same source and library profile. Other savings are estimates. Changing the conversion settings can change the outcome. The filter only affects this list. Manual approval keeps both files after successful verification, even when the saving is just 1%. Compare them in Review before deciding. A successful technical check cannot guarantee that the picture looks the same.
 
-Media Optimizer checks GitHub once every 24 hours while running, even with the browser closed. A green dot on **Upgrade** signals a newer public release. Open **Upgrade** to check now or turn off daily checks. **About** opens links to the author and this repository. On smaller screens, open System Status and look under Application. The app never runs an installer for you.
+Media Optimizer checks GitHub once every 24 hours while running, even with the browser closed. When a newer version is available, a banner links to its GitHub release page. Choose **Download on GitHub** and select the Windows setup file under **Assets**. Open **Upgrade** to check now or turn off daily checks. **About** opens links to the author and this repository. On smaller screens, open System Status and look under Application. The app never runs an installer for you.
 
 ## Screenshots
 

@@ -1,4 +1,4 @@
-import { ArrowUpCircle, BookOpen, CircleUserRound, Download, ExternalLink, Gauge, Info, X } from 'lucide-react'
+import { ArrowUpCircle, BookOpen, CircleUserRound, ExternalLink, Gauge, Info, X } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { author, releases, releaseStatus, repository, type UpdateStatus } from '../releases'
@@ -87,15 +87,9 @@ export default function AppInfo({ version, updates = { daily: true }, refresh }:
             </p>}
             {problem && <p role="alert" className="mt-2 text-warn">{problem}</p>}
           </div>
-          {result?.download && <>
-            <p className="mb-3 text-muted">Let active conversions finish before running the Windows installer. Reload this page after setup.</p>
-            <a href={result.download} target="_blank" rel="noopener noreferrer"
-              className="mb-2 flex items-center justify-center gap-2 rounded-lg bg-accent py-2.5 font-medium text-bg hover:opacity-90">
-              <Download size={16} /> Download Windows installer
-            </a>
-          </>}
-          <ProjectLink href={result?.release ?? releases}>
-            <BookOpen size={17} /> {result?.release ? 'View release notes' : 'View GitHub releases'}
+          {available && <p className="mb-3 text-muted">Let active conversions finish before running the Windows installer. Reload this page after setup.</p>}
+          <ProjectLink href={result.release ?? releases}>
+            <BookOpen size={17} /> {result.action ?? 'View GitHub releases'}
           </ProjectLink>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
             <label className="flex items-center gap-2">

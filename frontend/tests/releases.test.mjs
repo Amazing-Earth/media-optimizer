@@ -18,7 +18,20 @@ test('project and release checks use the public project only', () => {
 test('four numbers compare numerically and arbitrary response URLs are ignored', () => {
   const result = compareRelease(current, next)
   assert.equal(result.release, repository + '/releases/tag/v0.1.7.10')
-  assert.equal(result.download, repository + '/releases/download/v0.1.7.10/MediaOptimizer-0.1.7.10-setup.exe')
+  assert.equal(result.action, 'Download on GitHub')
+})
+
+test('0.1.7.8 sends users to the 0.1.7.9 GitHub page without starting a download', () => {
+  const release = { tag_name: '0.1.7.9', assets: [
+    { name: 'MediaOptimizer-0.1.7.9-setup.exe', size: 100, state: 'uploaded' },
+  ] }
+  const status = { daily: true, checked_at: 1, release }
+  assert.deepEqual(releaseStatus('0.1.7.8', status), {
+    message: 'Version 0.1.7.9 is available.',
+    release: 'https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.9',
+    action: 'Download on GitHub',
+  })
+  assert.equal(releaseStatus('0.1.7.9', status).release, undefined)
 })
 
 test('three-part tags and versions with a leading v match equivalent builds', () => {
@@ -29,7 +42,7 @@ test('three-part tags and versions with a leading v match equivalent builds', ()
 
 test('do not offer earlier, current, draft, malformed or preview releases', () => {
   for (const version of ['0.1.7.10', '0.1.7.11', '0.1.8', '1.0.0', '0.1.7-dev']) {
-    assert.equal(compareRelease(version, next).download, undefined)
+    assert.equal(compareRelease(version, next).release, undefined)
   }
   for (const data of [null, {}, { ...next, draft: true }, { ...next, prerelease: true },
     { ...next, tag_name: '0.1.7.10-rc' }, { ...next, tag_name: '../other' }]) {
@@ -42,7 +55,7 @@ test('unavailable, partial and differently named installers only offer release n
     { name: 'MediaOptimizer-0.1.7.9-setup.exe' }]) {
     const result = compareRelease(current, { ...next, assets: [{ ...next.assets[0], ...change }] })
     assert.ok(result.release)
-    assert.equal(result.download, undefined)
+    assert.equal(result.action, 'View release on GitHub')
   }
 })
 
@@ -53,10 +66,10 @@ test('check status distinguishes never checked from no published release', () =>
 
 test('only successful checks offer a newer installer, even with cached data', () => {
   const saved = { daily: true, checked_at: 1, release: next }
-  assert.ok(releaseStatus(current, saved).download)
+  assert.ok(releaseStatus(current, saved).release)
   for (const error of ['offline', 'limited', 'invalid', 'timeout', 'unavailable']) {
     const result = releaseStatus(current, { ...saved, error })
     assert.ok(result.message)
-    assert.equal(result.download, undefined)
+    assert.equal(result.release, undefined)
   }
 })

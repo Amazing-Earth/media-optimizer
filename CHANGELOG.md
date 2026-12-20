@@ -1,9 +1,9 @@
 # Media Optimizer change log
 
-## 0.1.7.8 · Local Windows build · 19 December 2026
+## 0.1.7.8 · Windows release · 19 December 2026
 
 * The running app checks GitHub every 24 hours and catches up on startup. One saved result covers all browser tabs and restarts. The check sends no library or job data.
-* A green dot appears on Upgrade for a newer public release. The dialog shows the last successful check and includes Check now and a daily check preference. Failed checks can be retried manually. Downloads and installation remain manual.
+* A banner shows the new version and links directly to its GitHub release page. A green dot also appears on Upgrade. The dialog shows the last successful check and includes Check now and a daily check preference. Failed checks can be retried manually. Downloads and installation remain manual.
 
 ## 0.1.7.7 · Local Windows build · 19 December 2026
 
