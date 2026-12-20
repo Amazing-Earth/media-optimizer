@@ -147,8 +147,10 @@ def merge(into: Database, other: Database, drives: dict[str, str]) -> dict:
         for j in other.query("SELECT * FROM jobs ORDER BY id"):
             if j["media_id"] not in media:
                 continue
-            same = c.execute("SELECT 1 FROM jobs WHERE media_id=? AND created_at=? AND finished_at IS ?",
-                             (media[j["media_id"]], j["created_at"], j["finished_at"])).fetchone()
+            same = c.execute("SELECT 1 FROM jobs WHERE media_id=? AND created_at=? AND finished_at IS ? "
+                             "AND status=? AND replacement_state IS ? AND verified_sha256 IS ?",
+                             (media[j["media_id"]], j["created_at"], j["finished_at"], j["status"],
+                              j["replacement_state"], j["verified_sha256"])).fetchone()
             if j["status"] in jobs.ACTIVE or j["replacement_state"] in ("pending", "deferred"):
                 # Do not let either installation publish first after merging two unfinished jobs.
                 same = False
@@ -163,8 +165,8 @@ def merge(into: Database, other: Database, drives: dict[str, str]) -> dict:
                     c.execute("UPDATE media_files SET status='failed' WHERE id=?", (mid,))
                     j = dict(j, status="failed", replacement_state="deferred", message=message,
                              finished_at=c.execute("SELECT datetime('now')").fetchone()[0])
-            if (not same or j["replacement_state"]) and _insert(c, "jobs", j, media_id=media[j["media_id"]],
-                                                               profile=profile(j["profile"])):
+            if not same and _insert(c, "jobs", j, media_id=media[j["media_id"]],
+                                    profile=profile(j["profile"])):
                 count["conversions"] += 1
                 if j["status"] in jobs.ACTIVE:
                     c.execute("UPDATE media_files SET status=? WHERE id=?", (j["status"], media[j["media_id"]]))

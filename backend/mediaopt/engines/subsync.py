@@ -120,7 +120,7 @@ def _run(cmd: list[str], timeout: int, register: Register | None = None,
 
 def extract(ffmpeg: str, video: str, audio: dict[int, Path], subs: dict[int, Path],
             register: Register | None = None, timeout: int = 4 * 3600,
-            progress: Callable[[float], None] | None = None) -> None:
+            progress: Callable[[float], None] | None = None, check: Callable[[], None] | None = None) -> None:
     """Read the video once, writing the given audio tracks as 16 kHz WAV and text subtitles as SRT.
 
     ``progress`` is told how many seconds of the video were read."""
@@ -139,20 +139,26 @@ def extract(ffmpeg: str, video: str, audio: dict[int, Path], subs: dict[int, Pat
         key, _, value = line.partition("=")
         if key == "out_time_us" and value.isdigit():
             progress(int(value) / 1e6)
+    if check:
+        check()
     try:
         _run(cmd, timeout, register, read if progress else None)
     except SyncError as e:
+        if check:
+            check()  # Windows termination and a decode failure can both return 1
         if not subs or not (audio or len(subs) > 1) or e.returncode is None or e.returncode < 0:
             raise
         # A malformed text track must not suppress other usable tracks.
         if audio:
-            extract(ffmpeg, video, audio, {}, register, timeout, progress)
-        succeeded = False
+            extract(ffmpeg, video, audio, {}, register, timeout, progress, check)
+        succeeded = bool(audio)
         for index, dest in subs.items():
             try:
-                extract(ffmpeg, video, {}, {index: dest}, register, timeout)
+                extract(ffmpeg, video, {}, {index: dest}, register, timeout, check=check)
                 succeeded = True
             except SyncError:
+                if check:
+                    check()
                 dest.unlink(missing_ok=True)
         if not succeeded:
             raise
@@ -160,7 +166,10 @@ def extract(ffmpeg: str, video: str, audio: dict[int, Path], subs: dict[int, Pat
 
 def decode_text(raw: bytes) -> str:
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return raw.decode("utf-16")
+        try:
+            return raw.decode("utf-16")
+        except UnicodeDecodeError as e:
+            raise SyncError("invalid UTF-16 subtitle") from e
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -168,6 +177,9 @@ def decode_text(raw: bytes) -> str:
         encoding = guess.get("encoding") if guess.get("confidence", 0) >= 0.5 else None
         try:
             return raw.decode(encoding or "cp1252")
+        except UnicodeDecodeError:
+            # Legacy Windows text occasionally contains undefined control bytes.
+            return raw.decode("cp1252", errors="replace")
         except (UnicodeError, LookupError) as e:
             raise SyncError("unknown subtitle text encoding") from e
 

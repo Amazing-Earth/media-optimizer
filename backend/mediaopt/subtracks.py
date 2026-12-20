@@ -194,7 +194,7 @@ def _prepare(pool, media: dict, lib: dict, info: MediaInfo, sources: list[_Sourc
     reading(0)
     with pool.media_lock(media["id"]):
         check()
-        subsync.extract(ffmpeg, media["path"], wavs, embedded, register, progress=reading)
+        subsync.extract(ffmpeg, media["path"], wavs, embedded, register, progress=reading, check=check)
     vad = pool.setting("subtitle_vad", subsync.DEFAULT_VAD)
     budget = subfetch.Budget(pool.provider.max_candidates)
     for n, s in enumerate(sources):

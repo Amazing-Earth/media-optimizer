@@ -133,7 +133,7 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
             ffprobe_path: str | None = None) -> dict:
     """What "Start" would do with these files, for the page that asks first.
 
-    ``ids`` are worth converting, ``little_ids`` would probably be thrown away for saving too little, and
+    ``ids`` can be converted, ``little_ids`` are estimated to save no space and need an opt-in, and
     ``blocked`` counts files that cannot be converted this way, by reason. ``seconds`` is a rough time for ``ids``,
     one after another, or None when similar videos have not been converted here yet.
     ``subtitles`` counts the videos by how their subtitles are stored. ``online``: a subtitle site is set up.
@@ -185,6 +185,8 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
                 choice = {**choice, "confirmed": True}
             kept, _ = tracks.decide_subtitles(prof, found, choice)
             reason = tracks.conflict({**prof, "subtitle_indexes": kept}, m["hdr"], found)
+            if reason and len(ids) == 1:
+                _count_tracks(track_info, m, found, kept, choice, lib["subtitle_tracks"], prof)
         if not reason and m["hdr"] == "DV":
             reason = "Dolby Vision without a standard HDR base cannot be converted safely"
         selected = libs[lib["id"]]["encoder"]
@@ -200,7 +202,7 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
             continue
         _count_tracks(track_info, m, found, kept, choice, lib["subtitle_tracks"], prof)
         est = rules.estimate_size(m, prof)
-        worth = est is None or 100 * (1 - est / max(m["size_bytes"], 1)) >= profiles.min_savings(prof, lib)
+        worth = est is None or est < m["size_bytes"]
         (good if worth else little).append(mid)
         subs[worth][m["subs_kind"] or "none"] += 1
         sizes[worth][0] += m["size_bytes"]
@@ -225,6 +227,7 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
                 "max_width": p.get("max_width"), "scale": profiles.quality_scale(x["encoder"]),
                 "quality": p.get("hw_quality" if x["uses"] == "gpu" else "quality")}
     return {
+        "single_id": ids[0] if len(ids) == 1 else None,
         "ids": good, "little_ids": little, "blocked": [{"reason": r, "count": n} for r, n in blocked.items()],
         "size_bytes": sizes[True][0], "est_size_bytes": sizes[True][1],
         "little_size_bytes": sizes[False][0], "little_est_size_bytes": sizes[False][1],

@@ -88,18 +88,18 @@ def first_match(offers: Iterable[tuple], names: list[str], problems: dict[str, s
         check()
         if source.id in problems:
             continue
-        if not source.cached(c):
-            if budget.left <= 0:
-                stopped = ["download limit per title reached"]
-                break
-            budget.left -= 1
         name = c.release or f"file {c.file_id}"
         try:
+            if not source.cached(c):
+                if budget.left <= 0:
+                    stopped = ["download limit per title reached"]
+                    break
+                budget.left -= 1
             file = source.download(c)
         except (QuotaExhausted, NotConfigured, LoginFailed) as e:
             problems[source.id] = str(e)
             continue
-        except (ProviderError, secrets.SecretStoreError) as e:
+        except (ProviderError, secrets.SecretStoreError, OSError) as e:
             tried.append(f"{name} ({e})")
             continue
         finally:

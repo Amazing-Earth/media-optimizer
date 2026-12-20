@@ -28,7 +28,7 @@ _WINDOWS_HINTS = {
 def find_executable(name: str, override: str | None = None, data_dir: Path | None = None) -> str | None:
     """Installed services must never inherit an interactive user's executable search path."""
     frozen = getattr(sys, "frozen", False)
-    protected = os.environ.get("MEDIAOPT_SERVICE") == "1"
+    protected = sys.platform == "win32" and os.environ.get("MEDIAOPT_SERVICE") == "1"
     if sys.platform == "win32" and frozen:
         import ctypes
         protected = protected or bool(ctypes.windll.shell32.IsUserAnAdmin())

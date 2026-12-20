@@ -339,16 +339,19 @@ class OpenSubtitles:
     # ---- download --------------------------------------------------------
     def cached(self, c: Candidate) -> Path | None:
         f = self.cache_dir / f"{int(c.file_id)}.srt"
-        if not f.is_file() or f.stat().st_size > MAX_SUBTITLE_BYTES:
-            return None
         try:
+            if not f.is_file() or f.stat().st_size > MAX_SUBTITLE_BYTES:
+                return None
             data = f.read_bytes()
             if b"-->" not in data or b"<html" in data.lower():
                 return None
-            data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            return save_srt(data, ".srt", c.language, f)
-        return f
+            try:
+                data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                return save_srt(data, ".srt", c.language, f)
+            return f
+        except (OSError, ProviderError):
+            return None
 
     def download(self, c: Candidate) -> Path:
         """Return the subtitle file, using one download of the daily quota unless it is cached."""

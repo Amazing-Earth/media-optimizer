@@ -253,11 +253,12 @@ def build_command(exe: str, source: str, output: str, profile: dict, encoder: st
     # MKV can carry multichannel PCM or FLAC losslessly. Do not implicitly downmix 7.1 to AC3.
     mkv = profile.get("container", "av_mkv") == "av_mkv"
     fallback = profile.get("audio_fallback", "ac3")
-    if info and any((a.channels or 0) > 6 and (a.codec.startswith("pcm_") or a.codec == "truehd")
-                    for a in info.audio):
+    copied = [info.audio[c.index] for c in tracks.choose_audio(profile, info.audio) if not c.convert] if info else []
+    if any((a.channels or 0) > 6 and (a.codec.startswith("pcm_") or a.codec in ("truehd", "dts", "flac", "mlp"))
+           for a in copied):
         if mkv:
             fallback = "flac24"
-        elif profile.get("audio") != "convert_lossless":
+        else:
             raise ValueError("choose MKV or explicitly convert the audio to avoid a 7.1 channel downmix")
     mask = "aac,ac3,eac3,truehd,dts,dtshd,mp3,flac,opus"
     cmd += ["--audio-copy-mask", mask + (",pcm" if mkv else ""), "--audio-fallback", fallback]

@@ -248,7 +248,8 @@ def test_every_reason_has_a_kind():
     assert kind(profile="original") == "no_convert"
     assert kind({"converted_at": "2026-12-15"}) == kind({"optimized_profile": "balanced"}) == "converted"
     assert kind(min_size_bytes=2**40) == "small_file"
-    assert kind({"size_bytes": 3 * 2**30}) == "small_gain"
+    assert kind({"size_bytes": 3 * 2**30}) == ""
+    assert kind({"size_bytes": 3 * 2**30, "bitrate": 40_000_000}) == "small_gain"
 
 
 def test_every_kind_is_explained_on_the_pages():

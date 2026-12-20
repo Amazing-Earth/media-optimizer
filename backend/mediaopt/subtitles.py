@@ -207,15 +207,25 @@ class SubtitleWorker:
         self.db.execute("UPDATE subtitles SET status='queued' WHERE status='syncing'")
         for row in self.db.query("SELECT * FROM subtitles WHERE status='applying'"):
             work, dest = row["work_path"], row["output_path"]
-            if work and dest and os.path.isfile(work) and os.path.isfile(dest) and (
-                    replace.sha256_file(work) == replace.sha256_file(dest)):
-                st = os.stat(dest)
-                self._set(row["id"], status="synced", size_bytes=st.st_size, mtime_ns=st.st_mtime_ns,
-                          message="Recovered a completed subtitle save", work_path=None)
-                _discard(work)
-            else:
-                self._set(row["id"], status="needs_review",
-                          message="Interrupted subtitle save. Inspect the files before trying again.")
+            try:
+                if work and dest and os.path.isfile(work) and os.path.isfile(dest) and (
+                        replace.sha256_file(work) == replace.sha256_file(dest)):
+                    fields = {}
+                    if row["kind"] == "sidecar" and Path(dest) == Path(row["path"]):
+                        st = os.stat(dest)
+                        fields.update(size_bytes=st.st_size, mtime_ns=st.st_mtime_ns)
+                    self._set(row["id"], status="synced", work_path=None,
+                              message="Recovered a completed subtitle save", **fields)
+                    try:
+                        if Path(work) != Path(dest):
+                            _discard(work)
+                    except OSError as e:
+                        self.db.event("warning", "subtitles", f"Check leftover work file {work}: {e}")
+                    continue
+            except OSError:
+                pass  # A share can disappear after the existence checks.
+            self._set(row["id"], status="needs_review",
+                      message="Interrupted subtitle save. Inspect the files before trying again.")
         self._thread = threading.Thread(target=self._loop, daemon=True, name="worker-subtitles")
         self._thread.start()
 
@@ -271,7 +281,7 @@ class SubtitleWorker:
                 raise LookupError("inspect the previous file before adding it again")
             if subbulk.is_bulk(row):
                 # A retry belongs to this row alone, not to the old bulk search.
-                self._set(sub_id, request=None)
+                self._set(sub_id, request=json.dumps([{"retry_source": json.loads(row["request"])["source"]}]))
             _reset(self.db, row, "cue_count=NULL", (), "queued")
 
     def find_all(self, media_ids: list[int], language: str, source: str | None, embed: bool) -> int:
@@ -352,7 +362,8 @@ class SubtitleWorker:
         # Search before reading the whole video: there may be nothing to compare.
         if bulk:
             self._now = {"media_id": media["id"], "part": None, "eta_s": None, "step": "searching"}
-        rows = [r for r in rows if r["id"] not in bulk or self._search_for(media, lib, r)]
+        rows = [r for r in rows if (r["id"] not in bulk and not subbulk.is_retry(r))
+                or self._search_for(media, lib, r)]
         if not rows:
             return
         ffmpeg = find_executable("ffmpeg", self.ffmpeg_path)
@@ -378,7 +389,8 @@ class SubtitleWorker:
             begun = time.monotonic()
             reading(0)
             paths.ensure_within(media["path"], lib["root_path"])
-            subsync.extract(ffmpeg, media["path"], wavs, embedded, self._register, progress=reading)
+            subsync.extract(ffmpeg, media["path"], wavs, embedded, self._register,
+                            progress=reading, check=self._check_stop)
         vad = self.pool.setting("subtitle_vad", subsync.DEFAULT_VAD)
         budget = subfetch.Budget(self.pool.provider.max_candidates)
         for n, r in enumerate(rows):
@@ -770,7 +782,7 @@ def list_subtitles(db: Database, statuses: tuple[str, ...] = (), media_id: int |
         r["preview"] = json.loads(r["preview"] or "[]")
         r.pop("work_path")
         asked = json.loads(r.pop("request") or "[]")  # a bulk search only notes its source until it has results
-        tried = [c["release"] for c in asked if isinstance(c, dict)] if isinstance(asked, list) else []
+        tried = [c.get("release") for c in asked if isinstance(c, dict)] if isinstance(asked, list) else []
         # The message names the one that was taken; it may not be the first that was tried.
         r["release"] = max((x for x in tried if x and x in (r["message"] or "")), key=len, default=None) \
             if r["output_path"] else None

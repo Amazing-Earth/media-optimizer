@@ -58,10 +58,13 @@ def parse(rel_path: str, kind: str) -> ParsedName:
         return ParsedName(title=title or stem, series=series, season=season, episode=episode)
 
     # Movies: "Title (Year)/Title (Year) [quality].mkv"
+    fallback = None
     for source in (parts[-1:] + [stem]):
-        candidates = [m for m in re.finditer(r"(?<!\d)(?:19|20)\d{2}(?!\d)", source)
+        source = re.split(r"(?i)(?:^|[ ._\[\(-])(?:\d{3,5}x\d{3,5}|\d{3,4}[pi])(?=$|[ ._\]\)-])", source)[0] or source
+        fallback = fallback or _clean(source)
+        candidates = [m for m in re.finditer(r"(?<![^\W_])(?:19|20)\d{2}(?![^\W_])", source)
                       if _clean(source[:m.start()])]
         if candidates:
             ym = next((m for m in candidates if source[m.start()-1] in "(["), candidates[-1])
             return ParsedName(title=_clean(source[:ym.start()]), year=int(ym.group()))
-    return ParsedName(title=_clean(parts[-1] if parts else stem) or stem)
+    return ParsedName(title=fallback or stem)

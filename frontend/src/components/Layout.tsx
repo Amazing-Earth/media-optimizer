@@ -5,6 +5,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { api, type SystemStatus } from '../api'
+import AppInfo from './AppInfo'
 import { Button } from './ui'
 import Welcome from './Welcome'
 import { usePoll } from './hooks'
@@ -43,7 +44,7 @@ function loadedUiHash(): string | null {
 export default function Layout() {
   const [light, setLight] = useState(() => localStorage.getItem('theme') === 'light')
   const [clientHash] = useState<string | null>(loadedUiHash)
-  const { data: sys } = usePoll(() => api.get<SystemStatus>('/api/system/status'), 5000)
+  const { data: sys, refresh } = usePoll(() => api.get<SystemStatus>('/api/system/status'), 5000)
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', light)
@@ -86,12 +87,13 @@ export default function Layout() {
           ))}
         </nav>
         <div className="border-t border-line px-4 py-2.5 space-y-2">
-          {sys && (
+          {sys && <>
+            <AppInfo version={sys.version} updates={sys.updates} refresh={refresh} />
             <div className="text-[11px] text-muted leading-tight">
               <div>{sys.service ? 'Background service' : 'Your account'}{port ? ` · ${port}` : ''}</div>
               <div className="opacity-75">v{sys.version}</div>
             </div>
-          )}
+          </>}
           <button onClick={() => setLight(!light)} className="flex items-center gap-2 text-xs text-muted hover:text-fg">
             {light ? <Moon size={14} /> : <Sun size={14} />} {light ? 'Dark theme' : 'Light theme'}
           </button>

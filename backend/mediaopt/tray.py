@@ -15,6 +15,7 @@ Everything here is for Windows. ``Runner`` has no window, so it can be tested.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -335,12 +336,21 @@ class Tray:
             return
         self.busy = True
         self._refresh()
+        try:
+            self._switch_mode(to_service)
+        except OSError as e:
+            _tell(f"Could not switch modes: {e}", win32con.MB_ICONWARNING)
+            if not self.runner.status():
+                self.runner.start()
+        finally:
+            self.busy = False
+            self._refresh()
+
+    def _switch_mode(self, to_service: bool) -> None:
         self.runner.stop()
         from . import folders
         if to_service and any((self.settings.data_dir / "journal").glob("*.json")):
             self.runner.start()
-            self.busy = False
-            self._refresh()
             _tell("Resolve pending file recovery before switching to service mode.", win32con.MB_ICONWARNING)
             return
         # The elevated process consumes these hints only after Windows grants consent.
@@ -351,8 +361,9 @@ class Tray:
                 folders.save_drives(pending, folders.my_drives())
                 done = _as_administrator("mode service")
             finally:
-                (pending / folders.DRIVES_FILE).unlink(missing_ok=True)
-                pending.rmdir()
+                with contextlib.suppress(OSError):
+                    (pending / folders.DRIVES_FILE).unlink(missing_ok=True)
+                    pending.rmdir()
         else:
             done = _as_administrator("mode signin")
         if done and to_service:
@@ -363,8 +374,6 @@ class Tray:
             if not self.runner.status():  # refused, or not a service any more
                 self.runner.start()
         self.last = self.runner.wait_until_ready()
-        self.busy = False
-        self._refresh()
         if done:
             self.balloon("It now runs in the background, also when nobody is signed in." if to_service else
                          "It now runs while you are signed in.")
@@ -430,6 +439,15 @@ def _already_running(window_class: str):
 def main(arguments: list[str]) -> None:
     settings = Settings()
     window_class = f"MediaOptimizerTray{settings.port}"
+    if "--refresh-startup" in arguments:
+        # Run in the installing user's session. Preserve absent entries and Task Manager's disabled flag.
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+                winreg.QueryValueEx(k, TITLE)
+                winreg.SetValueEx(k, TITLE, 0, winreg.REG_SZ, f'"{sys.executable}" --quiet')
+        except FileNotFoundError:
+            pass
+        return
     if "--forget" in arguments or "--startup" in arguments:
         return start_with_windows("--startup" in arguments)
     if "--bring-in" in arguments:

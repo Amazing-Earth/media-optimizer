@@ -82,7 +82,7 @@ const
 
 var
   ModePage: TInputOptionWizardPage;
-  WasOpen, KeepStartupOff: Boolean;
+  WasOpen, PreserveStartup: Boolean;
   OldFolder: String;
 
 function RunHidden(const FileName, Params: String): Integer;
@@ -106,11 +106,10 @@ var
 begin
   OldFolder := GetPreviousData('InstallDir', '');
   if OldFolder = '' then
-    RegQueryStringValue(HKLM, ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1'), 'InstallLocation', OldFolder);
+    RegQueryStringValue(HKA, ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1'), 'InstallLocation', OldFolder);
   if OldFolder <> '' then
     OldFolder := RemoveBackslashUnlessRoot(OldFolder);
-  KeepStartupOff := (OldFolder <> '') and (GetPreviousData('Mode', 'signin') = 'signin') and
-    not RegValueExists(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
+  PreserveStartup := (OldFolder <> '') and (GetPreviousData('Mode', 'signin') = 'signin');
   ModePage := CreateInputOptionPage(wpLicense, 'How should Media Optimizer run?', 'You can change this later from its icon next to the clock.',
     'Most people want the first choice.', True, False);
   ModePage.Add('When I sign in (recommended)' + #13#10 +
@@ -118,6 +117,10 @@ begin
   ModePage.Add('As a background service' + #13#10 +
     'Also runs when nobody is signed in. It has its own Windows account, so for folders on another computer you have to give it a sign-in. The steps are in docs\INSTALL.md in the program folder.');
   Choice := ExpandConstant('{param:mode|' + GetPreviousData('Mode', 'signin') + '}');
+#ifdef Test
+  Choice := 'signin';
+  ModePage.CheckListBox.ItemEnabled[Service] := False;
+#endif
   if Choice = 'service' then
     ModePage.SelectedValueIndex := Service
   else
@@ -186,12 +189,14 @@ begin
         exit;
       end;
     end;
+#ifndef Test
     if FileExists(OldFolder + '\{#Exe}') then begin
       if RunHidden(OldFolder + '\{#Exe}', 'service stop') <> 0 then begin
         Result := 'Could not stop the old service. Check Services before continuing.';
         exit;
       end;
     end;
+#endif
   end;
   if not FileExists(App + '\{#Exe}') then
     exit;
@@ -240,9 +245,11 @@ begin
 #ifndef Test
     if RunHidden(App, 'mode signin') <> 0 then
       SuppressibleMsgBox('The background service could not be removed. Media Optimizer may not be able to start.', mbError, MB_OK, IDOK);
-#endif
-    if not KeepStartupOff then
+    if PreserveStartup then
+      RunAsUser('--refresh-startup', ewWaitUntilTerminated)
+    else
       RunAsUser('--startup', ewWaitUntilTerminated);
+#endif
     RunAsUser('--quiet', ewNoWait);  { brings over the settings of the older starter first }
   end;
 end;
@@ -274,8 +281,21 @@ end;
 function InitializeUninstall(): Boolean;
 var
   Code: Integer;
+  Window: HWND;
 begin
   Result := True;
+  if OpenByHand(ExpandConstant('{app}'), False) then begin
+    { The tray handles WM_CLOSE by closing the worker pipe and waiting for the worker. }
+#ifdef Test
+    Window := FindWindowByClassName('MediaOptimizerTray' + GetEnv('MEDIAOPT_PORT'));
+#else
+    Window := FindWindowByClassName('MediaOptimizerTray7979');
+#endif
+    if Window <> 0 then begin
+      PostMessage(Window, $0010, 0, 0);
+      OpenByHand(ExpandConstant('{app}'), True);
+    end;
+  end;
   if OpenByHand(ExpandConstant('{app}'), False) then begin
     Result := False;
     SuppressibleMsgBox('Close Media Optimizer before uninstalling.', mbError, MB_OK, IDOK);
@@ -289,15 +309,20 @@ begin
     Result := Code = 1060;
     if Code = 0 then begin
       Code := RunHidden(ExpandConstant('{sys}\sc.exe'), 'stop MediaOptimizer');
-      if (Code = 0) or (Code = 1062) then
-        Result := RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete MediaOptimizer') = 0;
+      if (Code = 0) or (Code = 1062) or (Code = 1061) then begin
+        Code := RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+          '-NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; ' +
+          '(Get-Service -Name MediaOptimizer).WaitForStatus(''Stopped'', [TimeSpan]::FromSeconds(90))"');
+        if Code = 0 then
+          Result := RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete MediaOptimizer') = 0;
+      end;
     end;
   end;
   if not Result then
     SuppressibleMsgBox('The Media Optimizer service could not be stopped. Wait until it is idle, then try again.', mbError, MB_OK, IDOK);
-#endif
   if Result then
     ForgetStartup();
+#endif
 end;
 
 { Only files this app made are named here, so anything else kept in the folder stays. }

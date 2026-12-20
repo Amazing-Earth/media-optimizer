@@ -1,7 +1,7 @@
 import { Captions, Check, Copy, ListPlus, Search, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
-  api, bytes, duration, formatCodec, formatResolution, type Media,
+  api, bytes, duration, historyMessage, formatCodec, formatResolution, type Media,
   type MediaDetail, mediaName, savings, type Subtitle,
 } from '../api'
 import FindSubtitles from './FindSubtitles'
@@ -164,8 +164,8 @@ export default function MediaDetailDrawer({
               </div>
               <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-xs">
                 <div><dt className="text-muted">Size</dt><dd className="font-medium mt-0.5">{bytes(media.size_bytes)}</dd></div>
-                <div><dt className="text-muted">Est. converted</dt><dd className="font-medium mt-0.5">{bytes(media.est_size_bytes)}</dd></div>
-                <div><dt className="text-muted">Est. savings</dt><dd className={`font-medium mt-0.5 ${estSave && estSave > 0 ? 'text-good' : ''}`}>{estSave && estSave > 0 ? bytes(estSave) : '–'}</dd></div>
+                <div><dt className="text-muted">{media.last_output_size != null ? 'Last output' : 'Est. converted'}</dt><dd className="font-medium mt-0.5">{bytes(media.est_size_bytes)}</dd></div>
+                <div><dt className="text-muted">{media.last_output_size != null ? 'Last savings' : 'Est. savings'}</dt><dd className={`font-medium mt-0.5 ${estSave && estSave > 0 ? 'text-good' : ''}`}>{estSave && estSave > 0 ? bytes(estSave) : '–'}</dd></div>
                 <div><dt className="text-muted">Duration</dt><dd className="font-medium mt-0.5">{duration(media.duration_s)}</dd></div>
                 <div><dt className="text-muted">Bitrate</dt><dd className="font-medium mt-0.5">{media.bitrate ? `${(media.bitrate / 1e6).toFixed(1)} Mb/s` : '–'}</dd></div>
                 <div><dt className="text-muted">Video</dt><dd className="font-medium mt-0.5">{formatResolution(media.resolution)} {formatCodec(media.video_codec)}{media.hdr ? ` · ${media.hdr}` : ''}</dd></div>
@@ -252,7 +252,7 @@ export default function MediaDetailDrawer({
                           <span className="font-medium">#{j.id} · {j.profile}</span>
                           <Badge status={j.status} label={MEANING[j.message?.startsWith('dry run') ? 'tested' : j.status]?.label ?? j.status.replace('_', ' ')} />
                         </div>
-                        {j.message && <p className="text-muted break-words whitespace-pre-line">{j.message}</p>}
+                        {j.message && <p className="text-muted break-words whitespace-pre-line">{historyMessage(j)}</p>}
                       </li>
                     ))}
                   </ul>

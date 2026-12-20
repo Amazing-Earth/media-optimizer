@@ -167,7 +167,7 @@ def test_check_can_be_skipped(many, monkeypatch):
     url = f"/api/jobs/{jid}/skip-subtitle-check"
     assert client.post(url).status_code == 409  # it only waits
 
-    def endless(ffmpeg, video, wavs, subs, register, progress):
+    def endless(ffmpeg, video, wavs, subs, register, progress, check):
         progress(1)
         subsync._run([sys.executable, "-c", "import time;time.sleep(60)"], 60, register)
     monkeypatch.setattr(subsync, "extract", endless)

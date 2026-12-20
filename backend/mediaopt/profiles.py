@@ -157,6 +157,7 @@ def _in_format(p: dict, codec: str) -> dict:
         out[q] = min(max(value, 1), _QUALITY_MAX[codec])
     out["bpp"] = round(p["bpp"] * _BPP[codec][0] / _BPP[was][0], 4)
     if codec == "h264":
+        out["requires_10bit"] = False
         depth = 8  # most players cannot play 10-bit H.264
     elif was == "h264":
         depth = 10

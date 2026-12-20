@@ -190,7 +190,7 @@ def _check_dynamic(res: VerifyResult, dynamic: dynamic_hdr.Plan, path: str, out:
 
 
 def verify_output(source: MediaInfo, source_size: int, output_path: str, profile: dict,
-                  min_savings_pct: float, ffprobe_path: str | None = None,
+                  ffprobe_path: str | None = None,
                   ffmpeg_path: str | None = None, decode_mode: str = "full",
                   source_path: str | None = None, added_subtitles: list[str | None] | None = None,
                   register: Callable | None = None, progress: Callable | None = None,
@@ -232,7 +232,7 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
     if source.hdr or profile.get("requires_10bit"):
         res.add("10-bit picture", (out.bit_depth or 0) >= 10, f"output bit depth: {out.bit_depth}")
     if source.hdr and source.hdr != "DV":
-        if source.color_primaries:
+        if source.color_primaries and source.color_primaries.lower() != "unknown":
             res.add("HDR primaries kept", source.color_primaries == out.color_primaries,
                     f"{source.color_primaries} -> {out.color_primaries}")
         if source.color_transfer:
@@ -248,11 +248,8 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
     if not limited and source.width and source.height and out.width and out.height:
         _check_resolution(res, source, out)
 
-    out_size = os.path.getsize(output_path)
-    res.add("output smaller", out_size < source_size, f"{source_size} -> {out_size}")
-    saved_pct = 100.0 * (1 - out_size / source_size) if source_size else 0
-    res.add("savings above threshold", saved_pct >= min_savings_pct,
-            f"{saved_pct:.1f}% (min {min_savings_pct:.0f}%)")
+    # File size is a review decision. Only an empty or invalid result fails verification.
+    res.add("nonempty media", source_size > 0 and os.path.getsize(output_path) > 0)
 
     ok, detail = decode_check(output_path, ffmpeg_path, decode_mode, out.duration_s, register,
                               progress=progress)

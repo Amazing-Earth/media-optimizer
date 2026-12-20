@@ -28,6 +28,14 @@ from .subtitles import my_languages
 
 POLL_SECONDS = 2.0
 STOP_SECONDS = 20  # how long a stop waits for running jobs to end
+
+
+def _size_change(saved: int) -> str:
+    if saved == 0:
+        return "same size"
+    return f"{abs(saved)} bytes {'smaller' if saved > 0 else 'larger'}"
+
+
 _WARNINGS = "\nWarnings: "  # separates the warnings line from the rest of a job message
 
 
@@ -235,13 +243,15 @@ class WorkerPool:
             if j["status"] == "queued":
                 jobs.set_status(self.db, job_id, "cancelled", "cancelled by user")
                 return True
-            if j["status"] in ("preparing", "converting", "verifying"):
+            running = j["status"] in ("preparing", "converting", "verifying")
+            if running:
                 self._cancel.add(job_id)
                 p = self._procs.get(job_id)
-                if p:
-                    _suspend(p, False)
-                    _terminate(p)
-                return True
+        if running:
+            if p:
+                _suspend(p, False)
+                _terminate(p)
+            return True
         return j["status"] == "review_required" and self.discard_review(job_id, "cancelled")
 
     def resolve_recovery(self, jid: int) -> None:
@@ -255,9 +265,18 @@ class WorkerPool:
             if not j or j["replacement_state"] not in ("deferred", "pending"):
                 raise ValueError("no pending recovery")
             paths.ensure_within(j["path"], j["root_path"])
-            if not os.path.isfile(j["path"]) or not os.path.getsize(j["path"]):
-                raise ValueError("restore the video to its library path first")
             record = self.replacer.pending(jid)
+            if record and j["path"] not in (record.original, record.final):
+                raise ValueError("recovery record does not match this video")
+            if not os.path.isfile(j["path"]) or not os.path.getsize(j["path"]):
+                if not record or os.path.lexists(j["path"]) or record.final == j["path"]:
+                    raise ValueError("restore the video to its library path first")
+                paths.ensure_within(record.final, j["root_path"])
+                if not os.path.isfile(record.final) or not os.path.getsize(record.final):
+                    raise ValueError("restore the video to its library path first")
+                if Path(record.final).with_suffix("") != Path(j["path"]).with_suffix(""):
+                    raise ValueError("unexpected recovery destination")
+                self._adopt_path(record, j)
             if record:
                 if os.path.lexists(record.backup) or os.path.lexists(record.staged):
                     raise ValueError("preserve the remaining backup and staged file elsewhere before resolving")
@@ -516,7 +535,6 @@ class WorkerPool:
         jobs.set_status(self.db, jid, "verifying", "Comparing the new file with the original", progress=0, eta_s=None)
         before_check = out.stat()
         res = verify.verify_output(tracks.expected(prof, src_info), st.st_size, str(out), prof,
-                                   profiles.min_savings(prof, lib),
                                    self.ffprobe_path, self.ffmpeg_path,
                                    decode_mode=self.setting("decode_check", "full"), source_path=src,
                                    added_subtitles=[o.language for o in added],
@@ -526,10 +544,10 @@ class WorkerPool:
         out_size = out.stat().st_size
         if not res.ok:
             failed = [c for c in res.checks if not c[1]]
-            only_size = all(n in ("output smaller", "savings above threshold") for n, _, _ in failed)
             out.unlink(missing_ok=True)
-            jobs.set_status(self.db, jid, "rejected" if only_size else "failed",
-                            "rejected: " + "; ".join(f"{n} ({d})" for n, _, d in failed), output_size=out_size)
+            jobs.set_status(self.db, jid, "failed",
+                            "Verification failed. Original kept. " + "; ".join(f"{n} ({d})" for n, _, d in failed),
+                            output_size=out_size)
             return
 
         # Bind the checked bytes to this job, including while waiting beside the original.
@@ -550,6 +568,16 @@ class WorkerPool:
 
         mode = lib["protection_mode"]
         saved = st.st_size - out_size
+        # Existing automatic replacement permissions did not cover below-limit outputs.
+        # Preserve those files for an explicit choice, even when the library is automatic.
+        automatic = mode in ("auto_recovery", "auto_replace")
+        if saved <= 0:
+            res.warnings.append("No space saved. Compare both files before approving.")
+            if automatic:
+                mode = "manual_approval"
+        elif automatic and 100 * saved < profiles.min_savings(prof, lib) * st.st_size:
+            mode = "manual_approval"
+            res.warnings.append("Below the previous automatic replacement limit. Please review both files.")
         check = ""
         if asked and not can_add:
             check = "\nSubtitle check: skipped, because this profile makes files that no subtitles can be added to."
@@ -564,7 +592,7 @@ class WorkerPool:
         warn += _WARNINGS + "; ".join(res.warnings) if res.warnings else ""
         if mode == "dry_run":
             jobs.set_status(self.db, jid, "completed",
-                            f"dry run: verified, would save {saved} bytes; original untouched; "
+                            f"dry run: verified, {_size_change(saved)}; original untouched; "
                             f"output kept at {out}{warn}",
                             output_size=out_size)
             return
@@ -591,12 +619,14 @@ class WorkerPool:
             with self._lock, self.db.tx():
                 self._check_cancelled(jid)
                 jobs.set_status(self.db, jid, "review_required",
-                                f"verified; saves {saved} bytes; awaiting approval{warn}", output_size=out_size,
+                                f"verified; {_size_change(saved)}; awaiting approval{warn}", output_size=out_size,
                                 output_path=dest, replacement_state=None)
             return
         if mode == "separate_output":
             jobs.begin_step(self.db, jid, "save")
-            dest = replace.place_separate_output(src, str(out), converted.suffix(self.db), show)
+            dest = replace.place_separate_output(
+                src, str(out), converted.suffix(self.db), show,
+                before_publish=lambda path: paths.ensure_within(path, lib["root_path"]))
             with contextlib.suppress(OSError):
                 _remove(out)
             self._record(media["id"], prof["name"])
@@ -672,14 +702,24 @@ class WorkerPool:
             self.db.event("warning", "integrations", f"after job {jid}: {e}")
         return r
 
-    def _check_collision(self, final: str, mid: int) -> dict | None:
-        other = self.db.one("SELECT id,missing FROM media_files WHERE path=? COLLATE NOCASE AND id<>?", (final, mid))
-        if other and (not other["missing"] or self.db.one(
-                "SELECT 1 FROM jobs WHERE media_id=? AND (status IN "
-                "('queued','preparing','converting','verifying','review_required','replacing') "
-                "OR replacement_state IN ('deferred','pending'))", (other["id"],))):
-            raise replace.ReplaceError("another library entry already owns the destination")
-        return other
+    def _check_collision(self, final: str, mid: int) -> list[dict]:
+        rows = self.db.query("SELECT id,missing FROM media_files WHERE " + scanner._PATH_LOOKUP + " AND id<>?",
+                             (final, mid))
+        for other in rows:
+            if not other["missing"] or self.db.one(
+                    "SELECT 1 FROM jobs WHERE media_id=? AND (status IN "
+                    "('queued','preparing','converting','verifying','review_required','replacing') "
+                    "OR replacement_state IN ('deferred','pending'))", (other["id"],)):
+                raise replace.ReplaceError("another library entry already owns the destination")
+        return rows
+
+    def _adopt_path(self, record: replace.Journal, job: dict) -> None:
+        """Keep history and subtitle references for every stale spelling of this destination."""
+        for other in self._check_collision(record.final, job["media_id"]):
+            self.db.execute("UPDATE media_files SET path=? WHERE id=?",
+                            (f"{record.final}.missing-{record.id}-{other['id']}", other["id"]))
+        self.db.execute("UPDATE media_files SET path=?, rel_path=?, missing=0 WHERE id=?",
+                        (record.final, os.path.relpath(record.final, job["root_path"]), job["media_id"]))
 
     def _record_replacement(self, j: replace.Journal, result: dict, notes: str = "") -> None:
         """Persist the outcome before the journal can disappear. Safe to repeat after a crash."""
@@ -706,7 +746,7 @@ class WorkerPool:
         else:
             state, detail = "unknown", "original disposition unconfirmed"
         saved = (job["source_size"] or 0) - (job["output_size"] or 0)
-        msg = f"replaced; {saved} bytes smaller; {detail}" + (f"\n{notes}" if notes else "")
+        msg = f"replaced; {_size_change(saved)}; {detail}" + (f"\n{notes}" if notes else "")
         if job["status"] == "completed":
             # A delayed deletion can complete when a newer job already owns the media.
             self.db.execute("UPDATE jobs SET replacement_state=?, recovered_bytes=?, message=? WHERE id=?",
@@ -714,12 +754,7 @@ class WorkerPool:
             return
         if j.final != job["path"]:
             with self.db.tx():
-                if other := self._check_collision(j.final, job["media_id"]):
-                    # Keep history and subtitle references. The missing row must no longer own this pathname.
-                    self.db.execute("UPDATE media_files SET path=? WHERE id=?",
-                                    (f"{j.final}.missing-{j.id}", other["id"]))
-                self.db.execute("UPDATE media_files SET path=?, rel_path=? WHERE id=?",
-                                (j.final, os.path.relpath(j.final, job["root_path"]), job["media_id"]))
+                self._adopt_path(j, job)
         try:
             scanner.rescan_one(self.db, j.final, self.ffprobe_path)
         except Exception as e:
@@ -795,8 +830,11 @@ class WorkerPool:
         proc = subprocess.Popen(cmd, **kwargs)
         with self._lock:
             self._procs[jid] = self._encoders[jid] = proc
-            if self.held:
+            stop = jid in self._cancel or self._stop.is_set()
+            if self.held and not stop:
                 _suspend(proc, True)
+        if stop:
+            _terminate(proc)
         err_tail: list[str] = []
 
         def drain_stderr():
@@ -824,6 +862,7 @@ class WorkerPool:
         rc = proc.wait()
         with self._lock:
             self._encoders.pop(jid, None)
+            self._procs.pop(jid, None)
         t.join(timeout=5)
         log("HandBrake log (tail):\n" + "".join(err_tail[-40:]))
         if jid in self._cancel:

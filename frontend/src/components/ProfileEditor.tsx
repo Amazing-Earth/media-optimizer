@@ -154,12 +154,6 @@ export default function ProfileEditor({ initial, editKey, notes, onDone, onCance
           {languagePicker('subtitle_languages', 'Subtitle languages to keep')}
           <label className="flex items-center gap-2"><input type="checkbox" checked={d.keep_chapters} onChange={e => set({ keep_chapters: e.target.checked })} /> Keep chapters</label>
         </Grid></Card>
-
-        <Card title="When it is worth it">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={d.min_savings_pct !== null} onChange={e => set({ min_savings_pct: e.target.checked ? 20 : null })} /> Use its own minimum savings instead of the library's</label>
-          {d.min_savings_pct !== null && <label className="flex items-center gap-2 mt-3 ml-5">At least
-            <input type="number" className="inp w-20" min={0} max={95} required value={d.min_savings_pct} onChange={e => set({ min_savings_pct: Number(e.target.value) })} /> % smaller</label>}
-        </Card>
       </div>
 
       <div className="space-y-4 xl:sticky xl:top-0 min-w-0">

@@ -118,8 +118,12 @@ def _protect_data_folder() -> None:
     def apply(*args):
         subprocess.run([tool, str(settings.data_dir), *args, "/L"], check=True, capture_output=True,
                        creationflags=0x08000000)
-    apply("/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
-          f"*{_service_sid()}:(OI)(CI)M", *(f"{user}:(OI)(CI)M" for user in sorted(_people())))
+    writers = [f"*{_service_sid()}", *sorted(_people())]
+    grants = ["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", *(f"{user}:(OI)(CI)M" for user in writers)]
+    apply("/inheritance:r", "/grant:r", *grants)
+    apply("/grant:r", *grants, "/T")
+    # icacls skips inheritable grants on existing files that have inheritance disabled.
+    apply("/grant", *(f"{user}:M" for user in writers), "/T")
     apply("/remove:g", "*S-1-5-32-545", "/T")
 
 
@@ -163,17 +167,17 @@ def change_mode(mode: str) -> None:
     if mode not in ("service", "signin"):
         sys.exit("usage: MediaOptimizer mode service|signin")
     if mode == "service":
-        command("install")
         from . import folders, movein
         from .db import Database
         settings = Settings()
         pending = settings.data_dir / "service-drives"
-        if pending.is_dir() and settings.db_path.exists():
-            if any((settings.data_dir / "journal").glob("*.json")):
-                raise RuntimeError("finish pending recovery before switching to the service")
+        if any((settings.data_dir / "journal").glob("*.json")):
+            raise RuntimeError("finish pending recovery before switching to the service")
+        drives = folders.mapped_drives(pending)
+        command("install")
+        if drives and settings.db_path.exists():
             db = Database(settings.db_path)
             try:
-                drives = folders.mapped_drives(pending)
                 movein.use_network_paths(db, drives)
                 folders.save_drives(settings.data_dir, drives)
             finally:

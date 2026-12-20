@@ -79,7 +79,8 @@ def list_jobs(db: Database, statuses: tuple[str, ...] | None = None, limit: int 
            "j.fps, j.eta_s, j.source_size, j.output_size, j.output_path, j.engine_version, j.message, j.attempts, "
            "j.verified_sha256 IS NOT NULL AS content_verified, j.replacement_state, j.steps, j.created_at, "
            "j.started_at, j.finished_at, m.path, m.title, m.series, m.season, m.episode, "
-           "m.resolution, m.video_codec, l.protection_mode='manual_approval' AS asks_first, "
+           "m.resolution, m.video_codec, "
+           "(l.protection_mode='manual_approval' OR j.status='review_required') AS asks_first, "
            "COALESCE(j.check_subtitles, l.add_synced_subtitles OR l.download_subtitles) AS checks_subtitles "
            "FROM jobs j JOIN media_files m ON m.id=j.media_id JOIN libraries l ON l.id=m.library_id")
     params: list = []

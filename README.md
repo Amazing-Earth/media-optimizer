@@ -10,7 +10,7 @@
   <a href="https://github.com/Amazing-Earth"><img src="https://img.shields.io/badge/By-Amazing--Earth-F59E0B?style=for-the-badge&labelColor=0b0f19" alt="By Amazing-Earth" /></a>
   <img src="https://img.shields.io/badge/Windows-11-22D3EE?style=for-the-badge&labelColor=0b0f19" alt="Windows 11" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-GPL--3.0-8B5CF6?style=for-the-badge&labelColor=0b0f19" alt="Licence: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/Status-0.1.7.4-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.4" />
+  <img src="https://img.shields.io/badge/Status-0.1.7.8-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.8" />
 </p>
 
 **Make your movie and TV library smaller, without losing Dolby Vision, HDR10+ or your originals.**
@@ -65,10 +65,15 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 |---|---|
 | **Formats** | H.265, H.264 and AV1, with eight ready-made quality profiles or your own settings |
 | **Speed** | NVIDIA graphics cards for converting and reading, or the processor for the smallest files |
-| **Batch Convert** | Groups similar videos, and skips what is already converted or would save too little |
+| **Movies** | Filter by minimum estimated savings and sort by percent or space saved. Clear the minimum to include unknown estimates |
+| **Batch Convert** | Groups similar videos and skips earlier conversions and files with no expected savings |
 | **Subtitles** | Choose which tracks stay, find text subtitles, and fix ones that don't match the speech. Never burned in |
 | **Progress** | Time taken and time left for each step, with live graphs of your computer |
 | **Libraries** | Folders on this PC, on other drives or on a server, checked for new files if you like |
+
+The Movies minimum starts at 20% and is saved in this browser. “Last run” uses a previous result for the same source and library profile. Other savings are estimates. Changing the conversion settings can change the outcome. The filter only affects this list. Manual approval keeps both files after successful verification, even when the saving is just 1%. Compare them in Review before deciding. A successful technical check cannot guarantee that the picture looks the same.
+
+Media Optimizer checks GitHub once every 24 hours while running, even with the browser closed. A green dot on **Upgrade** signals a newer public release. Open **Upgrade** to check now or turn off daily checks. **About** opens links to the author and this repository. On smaller screens, open System Status and look under Application. The app never runs an installer for you.
 
 ## Screenshots
 
@@ -87,7 +92,7 @@ With a graphics card this needs H.265, an MKV file and the original picture size
 
 ## Install
 
-1. Use `MediaOptimizer-0.1.7.4-setup.exe` from your local build or [check published versions](https://github.com/Amazing-Earth/media-optimizer/releases). See the [change log](CHANGELOG.md) for safety changes and upgrade advice. Run the setup. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
+1. Use `MediaOptimizer-0.1.7.8-setup.exe` from your local build or [check published versions](https://github.com/Amazing-Earth/media-optimizer/releases). See the [change log](CHANGELOG.md) for safety changes and upgrade advice. Run the setup. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
 2. Windows may warn about an unknown publisher, because the setup is not signed yet. Choose **More info**, then **Run anyway**.
 3. Open **Media Optimizer** from the Start menu and choose your folders.
 

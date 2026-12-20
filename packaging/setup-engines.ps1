@@ -10,7 +10,12 @@ function Find-ForAllUsers([string]$Name) {
         if (Test-Path -LiteralPath $file -PathType Leaf) {
             $target = (Get-Item -LiteralPath $file).Target | Select-Object -First 1
             if ($target) {
-                if (-not ([IO.Path]::GetFullPath($target)).StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (-not [IO.Path]::IsPathRooted($target)) {
+                    $target = Join-Path (Split-Path -Parent $file) $target
+                }
+                $target = [IO.Path]::GetFullPath($target)
+                if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { continue }
+                if (-not $target.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { continue }
                 $file = $target
             }
             return $file
@@ -19,7 +24,7 @@ function Find-ForAllUsers([string]$Name) {
 }
 function Find-PackageManager {
     if (-not (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue)) { return }
-    $pkg = Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue |
+    $pkg = Get-AppxPackage -AllUsers -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue |
         Where-Object { $_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' } |
         Select-Object -First 1
     if ($pkg -and $pkg.InstallLocation.StartsWith("$root\WindowsApps\", [StringComparison]::OrdinalIgnoreCase)) {

@@ -96,10 +96,12 @@ def test_start_with_windows(monkeypatch):
             assert winreg.QueryValueEx(k, tray.TITLE)[0] == f'"{sys.executable}" --quiet'
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, tray.APPROVED_KEY) as k:  # switched off in Task Manager
             winreg.SetValueEx(k, tray.TITLE, 0, winreg.REG_BINARY, bytes([3] + [0] * 11))
+        tray.main(["--refresh-startup"])
         assert not tray.starts_with_windows()
         tray.start_with_windows(True)
         assert tray.starts_with_windows()
         tray.start_with_windows(False)
+        tray.main(["--refresh-startup"])
         assert not tray.starts_with_windows()
     finally:
         for key in (r"\Run", r"\Approved", ""):
@@ -174,9 +176,16 @@ def test_data_folder_rights(tmp_path, monkeypatch):
     """The person signed in and the service may both write, so that changing between them needs no repair."""
     from mediaopt import service
     monkeypatch.setenv("MEDIAOPT_DATA_DIR", str(tmp_path / "d"))
+    folder = tmp_path / "d"
+    folder.mkdir()
+    child = folder / "x.txt"
+    child.write_text("existing data")
+    tool = os.path.join(service.win32api.GetSystemDirectory(), "icacls.exe")
+    subprocess.run([tool, str(child), "/inheritance:d"], check=True, capture_output=True)
     service._protect_data_folder()
-    (tmp_path / "d" / "x.txt").write_text("still mine")
-    rights = subprocess.run(["icacls", str(tmp_path / "d" / "x.txt")], capture_output=True, text=True).stdout
+    assert child.read_text() == "existing data"
+    child.write_text("still mine")
+    rights = subprocess.run([tool, str(child)], capture_output=True, text=True).stdout
     user = os.environ["USERNAME"].lower()
     assert re.search(re.escape(user) + r":.*\(M\)", rights.lower().replace("(m)", "(M)"))
     assert "MediaOptimizer:" in rights or service._service_sid() in rights
@@ -192,6 +201,25 @@ def test_mode_steps(monkeypatch, mode, steps):
     monkeypatch.setattr(service, "_protect_data_folder", lambda: seen.append("protect"))
     service.change_mode(mode)
     assert seen == steps
+
+
+@windows
+def test_empty_drive_list_preserves_service_mapping(tmp_path, monkeypatch):
+    from mediaopt import service
+    from mediaopt.db import Database
+    monkeypatch.setenv("MEDIAOPT_DATA_DIR", str(tmp_path))
+    db = Database(config.Settings().db_path)
+    db.close()
+    before = {"T": r"\\example\share"}
+    folders.save_drives(tmp_path, before)
+    pending = tmp_path / "service-drives"
+    pending.mkdir()
+    folders.save_drives(pending, {})
+    calls = []
+    monkeypatch.setattr(service, "command", calls.append)
+    service.change_mode("service")
+    assert calls == ["install", "start"]
+    assert folders.mapped_drives(tmp_path) == before
 
 
 @windows
@@ -225,6 +253,10 @@ def test_changing_from_the_icon(monkeypatch, tmp_path, service_now, allowed):
     monkeypatch.setattr(tray, "write_network_paths", lambda s: seen.append("paths"))
     monkeypatch.setattr(tray, "_as_administrator", lambda a: seen.append(a) or allowed)
     monkeypatch.setattr(tray, "start_with_windows", lambda on: seen.append(f"startup {on}"))
+    if not service_now:
+        pending = tmp_path / "service-drives"
+        pending.mkdir(exist_ok=True)
+        (pending / "other.txt").write_text("prevents cleanup")
     t._change_mode()
     expected = {(False, True): ["stop", "mode service", "startup False"],
                 (False, False): ["stop", "mode service", "start", "Nothing was changed."],

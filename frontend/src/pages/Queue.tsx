@@ -1,6 +1,6 @@
 import { ArrowUpToLine, Ban, Check, Copy, FolderOpen, Play, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
-import { api, bytes, type Job, mediaName, type SystemStatus } from '../api'
+import { api, bytes, historyMessage, type Job, mediaName, type SystemStatus } from '../api'
 import JobSteps, { JobTimes } from '../components/JobSteps'
 import LiveStats from '../components/LiveStats'
 import { Badge, Button, Empty, ErrorNote, Page } from '../components/ui'
@@ -45,7 +45,7 @@ export function JobList({ url, mode, jobsData, disabled }: { disabled?: boolean;
     try { await request(); refresh() } catch (e) { setErr((e as Error).message) }
     finally { setPending(false) }
   }
-  const text = (j: Job) => mode === 'review' ? (j.message ?? '').split('\n').slice(1).join('\n') : j.message  // the first line only repeats the sizes
+  const text = (j: Job) => mode === 'review' ? (j.message ?? '').split('\n').slice(1).join('\n') : historyMessage(j)  // the first line only repeats the sizes
   const CHECK = 'Subtitle check: '
   const TRACKS = 'Subtitle tracks: '
   const HDR = 'HDR: '
@@ -68,7 +68,9 @@ export function JobList({ url, mode, jobsData, disabled }: { disabled?: boolean;
                 <Badge status={j.status} label={MEANING[j.message?.startsWith('dry run') ? 'tested' : j.status]?.label ?? j.status.replace('_', ' ')} />
               </div>
               <div className="text-xs text-muted truncate">{j.profile_name} · {j.resolution} {j.video_codec} · {bytes(j.source_size)}
-                {j.output_size && j.source_size > 0 ? <> → {bytes(j.output_size)} <span className="text-good">({(100 * (1 - j.output_size / j.source_size)).toFixed(0)}% smaller)</span></> : null}
+                {j.output_size && j.source_size > 0 ? <> → {bytes(j.output_size)} <span className={j.output_size < j.source_size ? 'text-good' : 'text-warn'}>
+                  ({j.output_size === j.source_size ? 'same size' : `${Number((100 * Math.abs(j.source_size - j.output_size) / j.source_size).toFixed(2))}% ${j.output_size < j.source_size ? 'smaller' : 'larger'}`})
+                </span></> : null}
                 {j.engine_version ? ` · ${j.engine_version}` : ''}</div>
               {trackResult(j) && <div className="text-sm mt-1 break-words"><span className="text-muted">Subtitle tracks:</span> {trackResult(j)}</div>}
               {subsResult(j) && <div className="text-sm mt-1 break-words"><span className="text-muted">Subtitles:</span> {subsResult(j)}</div>}

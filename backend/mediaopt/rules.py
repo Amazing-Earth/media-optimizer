@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from . import converted, profiles, tracks
+from . import converted, tracks
 from .engines import dynamic_hdr, handbrake
 from .engines.ffprobe import AudioTrack, SubtitleTrack
 
@@ -112,6 +112,6 @@ def evaluate(media: dict, library: dict, profile: dict, ending: str = converted.
     if est is None:
         return Decision(False, "review_required", "missing duration/resolution; cannot estimate", kind="unreadable")
     pct = 100.0 * (1 - est / media["size_bytes"])
-    if pct < profiles.min_savings(profile, library):
-        return Decision(False, "skipped", f"estimated savings {pct:.0f}% below threshold", est, "small_gain")
+    if est >= media["size_bytes"]:
+        return Decision(False, "skipped", "no space saving expected", est, "small_gain")
     return Decision(True, "eligible", f"estimated savings {pct:.0f}%", est)

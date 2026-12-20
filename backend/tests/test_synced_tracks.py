@@ -137,7 +137,7 @@ def test_verify_counts_added_tracks(monkeypatch, tmp_path):
                         subtitles=[SubtitleTrack("subrip", x, False, False) for x in langs])
         monkeypatch.setattr("mediaopt.engines.verify.probe", lambda *a: (out, {}))
         monkeypatch.setattr("mediaopt.engines.verify.decode_check", lambda *a, **k: (True, ""))
-        return verify_output(src, 100, str(f), {}, 0, added_subtitles=added).ok
+        return verify_output(src, 100, str(f), {}, added_subtitles=added).ok
     assert check(["eng", "ger"], ["deu"]) and check(["eng"], [])
     assert not check(["eng"], ["deu"])  # missing
     assert not check(["eng", "fra"], ["deu"])  # wrong language

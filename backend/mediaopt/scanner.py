@@ -158,7 +158,8 @@ class Scanner:
             return None
         self._listing.folder = None
         # Analyse again if it was last read while still being copied.
-        self.db.execute("UPDATE media_files SET mtime_ns=-1 WHERE path=? AND probe_error IS NOT NULL", (path,))
+        self.db.execute("UPDATE media_files SET mtime_ns=-1 WHERE " + _PATH_LOOKUP +
+                        " AND probe_error IS NOT NULL", (path,))
         profile = profiles.get(lib["profile"], self.db)
         self._process(lib, profile, path, ScanState(lib["id"]), arrived=True, settled=True)
         return self.db.one("SELECT * FROM media_files WHERE " + _PATH_LOOKUP, (path,))

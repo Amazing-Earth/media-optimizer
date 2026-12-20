@@ -1,5 +1,40 @@
 # Media Optimizer change log
 
+## 0.1.7.8 · Local Windows build · 19 December 2026
+
+* The running app checks GitHub every 24 hours and catches up on startup. One saved result covers all browser tabs and restarts. The check sends no library or job data.
+* A green dot appears on Upgrade for a newer public release. The dialog shows the last successful check and includes Check now and a daily check preference. Failed checks can be retried manually. Downloads and installation remain manual.
+
+## 0.1.7.7 · Local Windows build · 19 December 2026
+
+* **Upgrade** above the account and version checks the latest public GitHub release when clicked. Newer releases offer notes and, when available, a matching Windows installer. There are no background checks, local installer searches or automatic installs.
+* **About** links to Amazing-Earth and the Media Optimizer repository. On narrow screens both controls appear in System Status under Application.
+* Install this local build manually to get the new buttons. Older versions have no update check.
+
+## 0.1.7.6 · Local Windows build · 19 December 2026
+
+* Movies opens with a 20% savings filter and sorts by percentage. Change the number or clear it to include unknowns. Your browser remembers the choice. A previous review or rejection for the same file and library profile can supply the last measured size. Other percentages are estimates.
+* Removed the savings cutoff from the library and profile editors. The separate minimum file size still applies. Rescan to refresh old eligibility labels. The Movies filter does not change Batch Convert, TV or folder monitoring.
+* Any positive estimated saving can now qualify for a batch or an enabled folder watcher. Review automatic settings before upgrading. In manual mode, verified movies and TV episodes wait for approval regardless of savings. Equal or larger results require individual review before replacement. Automatic libraries hold results below their existing replacement permission for review. Separate output and dry run still keep both files.
+* History explains earlier minimum-savings rejections. Older discarded outputs cannot be restored by the upgrade. Retry makes a new conversion. A failed integrity check still blocks replacement.
+
+## 0.1.7.5 · Local Windows build · 19 December 2026
+
+### Before upgrading
+
+Preserve files and journals that are waiting for recovery. For an interrupted change of file type, inspect the original and new paths before using **Mark recovery resolved**. The app can now recognize the replacement at its new extension when the original path is empty. Move any remaining staged file or backup to safety first. Approval still deletes the original by default unless you enable recovery.
+
+### Changes
+
+- **Queue and files.** Cancellation records the request before waiting for the external program to stop. A newly launched encoder checks for pending cancellation. Separate outputs are checked against the library again before publication. Recovery handles stale Windows case variants and preserves completed conversion history without duplicating it during import.
+- **Movies and TV.** File dimensions and release-group suffixes no longer count as years. Missing episode numbers have a readable fallback. Choosing tracks for one eligible video in a larger selection sends that video's ID to preview. You can deselect a picture subtitle that blocks MP4 conversion.
+- **Subtitles.** Stopping a Windows extraction prevents fallback attempts. A damaged embedded track can no longer discard a successful audio extraction. The app handles malformed text, inaccessible cached candidates and interrupted saves. A retry keeps the originally selected provider, including Plex. Outstanding subtitle journals block library removal.
+- **Profiles.** An H.264 override selects matching H.264 encoders. HDR checks compare known primaries. Multichannel protection now considers only selected tracks and includes DTS, FLAC and MLP.
+- **Windows setup.** Upgrade preserves the original user's startup preference. Uninstall requests a graceful tray shutdown and waits for service shutdown. Service mode checks journals before installation, keeps saved mappings when none are available and grants access to existing protected children. Setup checks machine-wide package registration and resolves relative tool links from the link directory.
+- **Development.** The loopback development proxy supports same-origin browser requests without relaxing the production API checks. Non-Windows engine discovery works with the service environment flag.
+
+The [follow-up checklist](docs/REVIEW_0.1.7.5.md) lists the checks and limits. The [test record](docs/TEST_PLAN.md#windows-0175) includes the final Windows results.
+
 ## 0.1.7.4 · Local Windows build · 19 December 2026
 
 ### Before upgrading

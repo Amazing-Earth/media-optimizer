@@ -364,6 +364,18 @@ class Replacer:
                 raise ReplaceError(f"check the staged file at {j.staged}")
         self._done(j)
 
+    def has_library_journal(self, root: str, subtitle_ids: set[int]) -> bool:
+        """Protect interrupted saves even when the subtitle row is already marked for inspection."""
+        for p in self.journal_dir.glob("*.json"):
+            try:
+                item = json.loads(p.read_text(encoding="utf-8"))
+                if (item.get("subtitle_id") in subtitle_ids or item.get("library_root") == root
+                        or paths.is_within(item["original"], root)):
+                    return True
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                return True  # Ownership is unknown until the unreadable journal is inspected.
+        return False
+
     def pending(self, job_id: int) -> Journal | None:
         for p in self.journal_dir.glob("*.json"):
             with contextlib.suppress(OSError, ValueError, TypeError):

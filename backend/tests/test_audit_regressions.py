@@ -148,7 +148,7 @@ def test_hdr_and_resolution(tmp_path, monkeypatch, changes, ok):
     out.write_bytes(b"new")
     monkeypatch.setattr(verify, "probe", lambda *a: (replace(src, **changes), {}))
     monkeypatch.setattr(verify, "decode_check", lambda *a, **kw: (True, ""))
-    assert verify.verify_output(src, 100, str(out), {}, 1).ok is ok
+    assert verify.verify_output(src, 100, str(out), {}).ok is ok
 
 
 def test_hdr_timestamps(tmp_path, monkeypatch):

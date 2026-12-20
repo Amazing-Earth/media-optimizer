@@ -5,6 +5,7 @@ The server only listens on loopback. See docs/SECURITY.md for local access limit
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
@@ -12,7 +13,7 @@ import os
 import re
 import subprocess
 import threading
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 from typing import Literal
 
@@ -39,6 +40,7 @@ from .. import (
     suboverview,
     subtitles,
     sysload,
+    updates,
     watcher,
 )
 from ..config import Settings
@@ -55,9 +57,9 @@ from .integrations import build_router
 ProtectionMode = Literal["dry_run", "manual_approval", "auto_recovery", "auto_replace", "separate_output"]
 
 SORTS = {
-    "size": "size_bytes", "savings": "(size_bytes - COALESCE(est_size_bytes, size_bytes))",
+    "size": "size_bytes", "savings": "m.size_bytes - {estimate}", "savings_pct": "{percent}",
     "bitrate": "bitrate", "title": "COALESCE(series, title) COLLATE NOCASE", "duration": "duration_s",
-    "codec": "video_codec", "resolution": "height", "modified": "mtime_ns", "status": "status",
+    "codec": "video_codec", "resolution": "height", "modified": "mtime_ns", "status": "m.status",
     "season": "season", "episode": "episode",
 }
 
@@ -72,7 +74,7 @@ class LibraryIn(BaseModel):
     enabled: bool = True
     watch: bool = False
     min_size_bytes: int = Field(0, ge=0)
-    min_savings_pct: float = Field(20, ge=0, lt=100)
+    min_savings_pct: float = Field(0, ge=0, lt=100)  # legacy automatic replacement permission only
     protection_mode: ProtectionMode = "manual_approval"
     hardware: Literal["auto", "gpu", "cpu"] = "auto"
     auto_optimize: bool = False
@@ -215,6 +217,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     pool.on_replaced, pool.on_added = hub.replaced, hub.added
     pool.plex_subtitles = PlexSubtitles(hub, settings.data_dir / "cache" / "plex-subtitles")
 
+    releases = updates.ReleaseChecks(db)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if settings.start_workers:
@@ -223,12 +227,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             watch.start()
             hub.start()
         db.event("info", "system", f"Started version {__version__}; data in {settings.data_dir}")
-        yield
-        hub.stop()
-        watch.stop()
-        subs.stop()
-        pool.stop()
-        pool.provider.close()
+        task = asyncio.create_task(releases.run()) if settings.start_workers else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            hub.stop()
+            watch.stop()
+            subs.stop()
+            pool.stop()
+            pool.provider.close()
 
     app = FastAPI(title="Media Optimizer", version=__version__, lifespan=lifespan)
     hardware_lock = threading.Lock()
@@ -281,6 +292,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "workers_running": settings.start_workers and not pool.paused.is_set(),
             "paused": pool.paused.is_set(), "held": pool.held, "in_schedule": pool._in_schedule(),
             "ui_hash": ui_hash,
+            "updates": releases.status(),
             "counts": {
                 "queue": (q_row["queue"] or 0) if q_row else 0,
                 "review": (q_row["review"] or 0) if q_row else 0,
@@ -299,6 +311,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "verified_hw_encoders": pool.setting("verified_hw_encoders", []),
             "secret_store": secrets.store(),
         }
+
+    @app.post("/api/system/check-updates")
+    async def check_updates():
+        return await releases.check(manual=True)
 
     @app.post("/api/system/hardware-test")
     def hardware_test(sample_media_id: int | None = None):
@@ -359,7 +375,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allowed = {"cpu_workers", "gpu_workers", "processing_window", "decode_check", "subtitle_vad",
                    movein.NOTICE, "opensubtitles_max_candidates", "watch_rescan_minutes", "pause_while_streaming",
                    "converted_suffix", "welcome_done", "subtitle_languages", "keep_dynamic_hdr",
-                   "keep_originals"}
+                   "keep_originals", updates.ENABLED}
         if key not in allowed:
             raise HTTPException(400, f"unknown setting; allowed: {sorted(allowed)}")
         new = value.get("value")
@@ -369,7 +385,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "processing_window needs a different start and end time, such as 23:00 and 07:00")
         if key == "decode_check" and new not in verify.DECODE_MODES:
             raise HTTPException(400, f"decode_check must be one of {list(verify.DECODE_MODES)}")
-        switches = ("pause_while_streaming", "welcome_done", "keep_dynamic_hdr", "keep_originals")
+        switches = ("pause_while_streaming", "welcome_done", "keep_dynamic_hdr", "keep_originals", updates.ENABLED)
         if key in switches and type(new) is not bool:
             raise HTTPException(400, f"{key} must be true or false")
         if key == "converted_suffix" and (problem := converted.suffix_problem(new)):
@@ -510,8 +526,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def delete_library(lib_id: int):
         """Removes the library from the app only. Media files are never deleted."""
         with scan._lock, db.tx():
-            if not db.one("SELECT id FROM libraries WHERE id=?", (lib_id,)):
+            lib = db.one("SELECT root_path FROM libraries WHERE id=?", (lib_id,))
+            if not lib:
                 raise HTTPException(404, "library not found")
+            sub_ids = {r["id"] for r in db.query("SELECT s.id FROM subtitles s JOIN media_files m "
+                                                 "ON m.id=s.media_id WHERE m.library_id=?", (lib_id,))}
+            if pool.replacer.has_library_journal(lib["root_path"], sub_ids):
+                raise HTTPException(409, "resolve pending file recovery before removing the library")
             if (lib_id in scan.states and scan.states[lib_id].running) or lib_id in scan.processing:
                 raise HTTPException(409, "wait for the library scan to finish")
             if db.one("SELECT 1 FROM jobs j JOIN media_files m ON m.id=j.media_id WHERE m.library_id=? AND "
@@ -549,6 +570,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library_id: int | None = None, kind: str | None = None, q: str | None = None,
         codec: str | None = None, resolution: str | None = None, status: str | None = None,
         hdr: str | None = None, series: str | None = None, season: int | None = None,
+        min_savings_pct: float | None = Query(None, ge=0, le=100),
         sort: str = "size", order: Literal["asc", "desc"] = "desc",
         limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
     ):
@@ -566,9 +588,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if q:
             base_where.append("(m.title LIKE ? OR m.series LIKE ? OR m.rel_path LIKE ?)")
             base_params += [f"%{q}%"] * 3
+        # A previous result for this file and library profile is a better guide than
+        # the scan estimate. Never borrow a different source, profile or failed encode.
+        tables = "media_files m JOIN libraries l ON l.id=m.library_id"
+        previous = "NULL"
+        if kind == "movies":
+            tables += """ LEFT JOIN (
+                SELECT media_id, profile, source_size, source_mtime_ns, MAX(id) AS job_id FROM jobs
+                WHERE status IN ('rejected','review_required') AND output_size > 0
+                AND (verified_sha256 IS NOT NULL OR message LIKE 'rejected: savings above threshold (%'
+                     OR message LIKE 'rejected: output smaller (%')
+                GROUP BY media_id, profile, source_size, source_mtime_ns
+            ) last_run ON last_run.media_id=m.id AND last_run.profile=l.profile
+                AND last_run.source_size=m.size_bytes AND last_run.source_mtime_ns=m.mtime_ns
+            LEFT JOIN jobs prev ON prev.id=last_run.job_id"""
+            previous = "prev.output_size"
+        estimate = f"COALESCE({previous}, m.est_size_bytes)"
+        percent = f"(100.0 * (m.size_bytes - {estimate}) / NULLIF(m.size_bytes, 0))"
+        if min_savings_pct is not None:
+            base_where.append(f"{percent} >= ?")
+            base_params.append(min_savings_pct)
         col = SORTS.get(sort)
         if not col:
             raise HTTPException(400, f"sort must be one of {sorted(SORTS)}")
+        col = col.format(estimate=estimate, percent=percent)
         where, params = list(base_where), list(base_params)
         if status is not None:
             if status == "dolby_vision":
@@ -591,7 +634,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             f"COALESCE(SUM(CASE WHEN m.status='review_required' THEN 1 ELSE 0 END), 0) AS review_required, "
             f"COALESCE(SUM(CASE WHEN m.status='completed' THEN 1 ELSE 0 END), 0) AS completed, "
             f"COALESCE(SUM(CASE WHEN m.status='failed' THEN 1 ELSE 0 END), 0) AS failed "
-            f"FROM media_files m JOIN libraries l ON l.id=m.library_id WHERE {bw}",
+            f"FROM {tables} WHERE {bw}",
             base_params,
         )
         counts = {
@@ -605,17 +648,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "completed": counts_row["completed"] if counts_row else 0,
             "failed": counts_row["failed"] if counts_row else 0,
         }
-        total = db.one(f"SELECT COUNT(*) n FROM media_files m JOIN libraries l ON l.id=m.library_id WHERE {w}", params)
+        total = db.one(f"SELECT COUNT(*) n FROM {tables} WHERE {w}", params)
         rows = db.query(
             f"SELECT m.id, m.library_id, l.kind, m.path, m.rel_path, m.title, m.year, m.series, m.season, m.episode, "
-            f"m.size_bytes, m.est_size_bytes, m.container, m.duration_s, m.bitrate, m.video_codec, m.width, m.height, "
+            f"m.size_bytes, {estimate} AS est_size_bytes, {previous} AS last_output_size, "
+            f"m.container, m.duration_s, m.bitrate, m.video_codec, m.width, m.height, "
             f"m.resolution, m.fps, m.bit_depth, m.hdr, m.audio_codecs, m.audio_count, m.subtitle_count, "
             f"m.chapter_count, m.status, m.optimized_profile, m.nlink, m.probe_error, "
             f"m.converted_at, m.converted_with, m.converted_copy, "
             # Has subtitles, but none in a plain text format.
             f"NULLIF({batch.SUBS_KIND.format('m.id')}, 'text') AS subs_need_transcode "
-            f"FROM media_files m JOIN libraries l ON l.id=m.library_id WHERE {w} "
-            f"ORDER BY {col} {order.upper()} NULLS LAST LIMIT ? OFFSET ?",
+            f"FROM {tables} WHERE {w} "
+            f"ORDER BY {col} {order.upper()} NULLS LAST, m.id LIMIT ? OFFSET ?",
             [*params, limit, offset])
         ending, names = converted.suffix(db), profiles.names(db)
         for r in rows:
@@ -645,7 +689,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404)
         m["probe"] = json.loads(m.pop("probe_json") or "null")
         _read_track_names(m)
-        m["jobs"] = db.query("SELECT id, status, profile, message, created_at, finished_at FROM jobs "
+        m["jobs"] = db.query("SELECT id, status, profile, message, source_size, output_size, "
+                             "created_at, finished_at FROM jobs "
                              "WHERE media_id=? ORDER BY id DESC", (media_id,))
         return m
 

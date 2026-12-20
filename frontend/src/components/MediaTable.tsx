@@ -11,6 +11,14 @@ import { Button, Empty, ErrorNote } from './ui'
 import { usePoll } from './hooks'
 
 const LIMIT = 200
+const SAVINGS_KEY = 'movies.minEstimatedSavings'
+function movieMinimum() {
+  try {
+    const value = localStorage.getItem(SAVINGS_KEY)
+    if (value !== null && Number(value) >= 0 && Number(value) <= 100) return value
+  } catch { /* The filter still works without browser storage. */ }
+  return '20'
+}
 
 type FilterChip = { value: string; label: string; countKey: keyof MediaCounts; always?: boolean }
 const CHIPS: FilterChip[] = [
@@ -65,17 +73,22 @@ const MOVIE_COLS: Col[] = [
     ),
   },
   {
-    key: 'save', label: 'Est. savings', sort: 'savings', right: true,
+    key: 'save', label: 'Savings', sort: 'savings', right: true,
     render: m => {
       const s = savings(m)
-      if (!s || s <= 0) return <span className="text-muted">–</span>
-      const pct = m.size_bytes ? Math.round((100 * s) / m.size_bytes) : 0
-      return (
-        <div>
-          <div className="text-good">{bytes(s)}</div>
-          {pct > 0 && <div className="text-xs text-muted">{pct}%</div>}
-        </div>
-      )
+      if (s == null) return <span className="text-muted">–</span>
+      return <div className={s > 0 ? 'text-good' : 'text-muted'}>{bytes(s)}
+        {m.last_output_size != null && <div className="text-xs text-muted">Last run</div>}
+      </div>
+    },
+  },
+  {
+    key: 'percent', label: 'Savings %', sort: 'savings_pct', right: true,
+    render: m => {
+      const s = savings(m)
+      if (s == null || !m.size_bytes) return <span className="text-muted">–</span>
+      const pct = 100 * s / m.size_bytes
+      return <span className={s > 0 ? 'text-good' : 'text-muted'}>{Number(pct.toFixed(2))}%</span>
     },
   },
   { key: 'status', label: 'Status', sort: 'status', render: m => <MediaStatus m={m} /> },
@@ -83,7 +96,9 @@ const MOVIE_COLS: Col[] = [
 
 export default function MediaTable({ params, firstColumn }: { params: Record<string, string>; firstColumn?: Col }) {
   const cols = firstColumn ? [firstColumn, ...MOVIE_COLS.slice(1)] : MOVIE_COLS
-  const [sort, setSort] = useState('size')
+  const movies = params.kind === 'movies'
+  const [minimum, setMinimum] = useState(() => movies ? movieMinimum() : '')
+  const [sort, setSort] = useState(movies ? 'savings_pct' : 'size')
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const [q, setQ] = useState('')
   const [codec, setCodec] = useState('')
@@ -92,22 +107,37 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
   const [sel, setSel] = useState<Set<number>>(new Set())
   const [detailId, setDetailId] = useState<number | null>(null)
 
+  const resetFilter = () => {
+    setSel(new Set())
+    setOffset(0)
+    setDetailId(null)
+  }
+  const filterSavings = (value: string) => {
+    if (value !== '' && !(Number(value) >= 0 && Number(value) <= 100)) return
+    resetFilter()
+    setMinimum(value)
+    try { localStorage.setItem(SAVINGS_KEY, value) } catch { /* session only */ }
+  }
   const qs = new URLSearchParams({
     ...params,
     sort,
     order,
     limit: String(LIMIT),
     offset: String(offset),
+    ...(minimum !== '' ? { min_savings_pct: minimum } : {}),
     ...(q ? { q } : {}),
     ...(codec ? { codec } : {}),
     ...(status ? { status } : {}),
   })
-  const { data, error, refresh } = usePoll(
-    () => api.get<{ total: number; items: Media[]; counts?: MediaCounts }>(`/api/media?${qs}`),
+  const query = qs.toString()
+  const { data: loaded, error, refresh } = usePoll(
+    async () => ({ ...await api.get<{ total: number; items: Media[]; counts?: MediaCounts }>(`/api/media?${query}`), query }),
     10000,
-    [qs.toString()],
+    [query],
     result => { if (offset && offset >= result.total) setOffset(0) },
   )
+
+  const data = loaded?.query === query ? loaded : null
 
   const toggleSort = (s?: string) => {
     if (!s) return
@@ -144,14 +174,14 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <input
           value={q}
-          onChange={e => { setQ(e.target.value); setOffset(0) }}
+          onChange={e => { setQ(e.target.value); resetFilter() }}
           placeholder="Search…"
           aria-label="Search"
           className="h-8 px-3 rounded-md bg-panel border border-line text-sm w-56"
         />
         <select
           value={codec}
-          onChange={e => { setCodec(e.target.value); setOffset(0) }}
+          onChange={e => { setCodec(e.target.value); resetFilter() }}
           aria-label="Codec"
           className="h-8 px-2 rounded-md bg-panel border border-line text-sm"
         >
@@ -160,7 +190,16 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
             <option key={c} value={c}>{formatCodec(c)}</option>
           ))}
         </select>
-        <span className="text-sm text-muted">{plural(total, 'file')}</span>
+        {movies && <div className="inline-flex items-center gap-2 text-sm">
+          <label className="inline-flex items-center gap-1.5">
+            Minimum savings
+            <input type="number" aria-label="Minimum estimated savings (%)" min="0" max="100" step="any"
+              placeholder="Any" value={minimum} onChange={e => filterSavings(e.target.value)}
+              className="h-8 w-20 px-2 rounded-md bg-panel border border-line tabular-nums" /> %
+          </label>
+          {minimum !== '' && <button type="button" onClick={() => filterSavings('')} className="text-accent hover:underline">Clear minimum</button>}
+        </div>}
+        <span className="text-sm text-muted">{data ? plural(total, 'file') : '…'}</span>
         <div className="flex-1" />
         {msg && <span className="text-sm text-muted">{msg}</span>}
         <Button disabled={!sel.size} onClick={() => syncSubs([...sel])} title="Match subtitle timing to the speech in the video">
@@ -180,7 +219,7 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
               key={c.value || 'all'}
               type="button"
               aria-pressed={active}
-              onClick={() => { setStatus(c.value); setOffset(0) }}
+              onClick={() => { setStatus(c.value); resetFilter() }}
               className={`inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full border text-xs transition-colors ${
                 active ? 'border-accent bg-accent/15 text-accent' : 'border-line bg-panel text-muted hover:text-fg hover:bg-panel2'
               }`}
@@ -192,10 +231,15 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
         })}
       </div>
 
+      {movies && <p className="text-xs text-muted mb-3">
+        Savings use the library profile. “Last run” shows a previous result for the same file and profile.
+        Other values are estimates. {minimum !== '' && 'Movies without an estimate are hidden. '}
+        This filter never discards a conversion.
+      </p>}
       {notice}
       <StatusHelp />
 
-      {!items.length ? <Empty>No media matches these filters. Add a library and run a scan.</Empty> : (
+      {!data ? null : !items.length ? <Empty>{minimum !== '' ? 'No movies match. Lower or clear the minimum to see more.' : 'No media matches these filters. Add a library and run a scan.'}</Empty> : (
         <div className="overflow-x-auto rounded-lg border border-line">
           <table className="w-full text-sm">
             <thead className="bg-panel text-muted text-xs uppercase">
