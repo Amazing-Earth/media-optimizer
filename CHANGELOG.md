@@ -1,9 +1,13 @@
 # Media Optimizer change log
 
-**Upgrading from 0.1.7.1 or later?** Install [0.1.7.11](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.11) directly. This release includes all the changes from 0.1.7.9 and 0.1.7.10. The entries below describe each version at the time it was built.
+**Upgrading from 0.1.7.1 or later?** Install [0.1.7.15](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.15) directly. This release includes all the changes from 0.1.7.12, 0.1.7.13 and 0.1.7.14. The entries below describe each version at the time it was built.
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.15 | Official PSF-signed embeddable Python runtime (removes PyInstaller) and Explorer focus fix |
+| 0.1.7.14 | NVDEC GPU decoding for Dolby Vision Profile 7 remuxes |
+| 0.1.7.13 | Post-update GPU & CPU encoder test prompt and processor encoder benchmarking |
+| 0.1.7.12 | Auto-benchmarked 4K NVIDIA split-frame encoding and CUDA file verification |
 | 0.1.7.11 | Faster Approve and Reject on Windows for protected copies |
 | 0.1.7.10 | Fixed missing synced subtitle lines and checked playback order |
 | 0.1.7.9 | Clearer Review, Queue and startup recovery progress |
@@ -16,12 +20,35 @@
 | 0.1.7.2 | Match mapped drives to network shares in connected apps |
 | 0.1.7.1 | Subtitle choices, progress indicators and Batch Convert details |
 
-### Before installing 0.1.7.11
+### Before installing 0.1.7.15
 
 1. Finish active jobs and check **History** for unfinished replacements. Keep the original, backup, staged file and recovery journal until the outcome is clear.
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.15 · Windows release · 21 December 2026
+
+* **PSF-signed embeddable Python runtime:** Replaced PyInstaller's unsigned bootloader (`MediaOptimizer.exe` / `MediaOptimizerTray.exe`) with Python 3.12.10's official embeddable runtime signed by the Python Software Foundation (`python.exe` / `pythonw.exe`). Eliminates the Windows Defender `Trojan:Win32/Bearfoos.A!ml` false positive on installed app binaries; upgrading over `0.1.7.14` or earlier closes and removes the legacy PyInstaller executables automatically.
+* **Open folder & Play focus fix:** Restores and brings File Explorer (or the launched video player) to the front of Chrome instead of flashing in the background taskbar.
+* **Installer upgrade robustness:** Always checks for running app instances inside the target directory even if the Windows Uninstall key was removed (e.g. by antivirus quarantine).
+
+## 0.1.7.14 · Local Windows build · 20 December 2026
+
+* **NVDEC GPU decoding for Dolby Vision Profile 7 remuxes:** Enables NVDEC hardware decoding on dual-layer Dolby Vision Profile 7 sources (4K UHD Blu-ray remuxes) when encoding with NVENC, removing the CPU decoding ceiling when paired with 4K split-frame encoding.
+* **Safe scope and automatic fallback:** Keeps CPU decoding for CPU encoders (`dyn.how == "encoder"`), non-NVDEC hardware decoders (such as Intel QSV), and other Dolby Vision profiles. If NVDEC ever fails on an unusual disc, the existing fallback chain retries without split-frame and then on CPU decoding automatically.
+
+## 0.1.7.13 · Local Windows build · 20 December 2026
+
+* **Post-update encoder test prompt:** Right after an update, Media Optimizer opens a prompt asking you to run **Test GPU & CPU encoders** (or skip for the current version) so your graphics card and processor speeds stay verified and tuned after every upgrade.
+* **CPU encoder benchmarking:** The hardware test now also benchmarks `x265_10bit`, `svt_av1_10bit`, and `x264` on a short generated clip and displays their fps under **Settings → Graphics card & processor** along with the last tested version.
+* **Split-frame threshold tweak:** Lowered the auto-enable threshold for benchmarked 4K split-frame encoding from `1.15×` to `1.10×` (still requiring `size_ratio <= 1.10` and `gpu_workers <= 1`) so real dual-NVENC gains like `64 → 75 fps` are consistently enabled.
+
+## 0.1.7.12 · Local Windows build · 20 December 2026
+
+* **4K split-frame encoding:** Automatically benchmarks default vs split-frame encoding (`-x split_encode_mode=forced`) on `nvenc_h265_10bit` and `nvenc_av1_10bit` during **Settings → Graphics card → Test graphics encoders**. Enables automatically on 4K videos (no downscale below 4K) when **1 GPU worker** is set, speedup is at least 15%, and size ratio is within 1.10×. Falls back automatically without split-frame (and then CPU decoding if needed) on any error.
+* **CUDA-accelerated file verification:** Automatically benchmarks CPU vs CUDA decoding (`-hwaccel cuda -hwaccel_output_format cuda`) and proves CUDA catches a truncated corrupt file before enabling. Any non-timeout, non-cancelled CUDA error falls back to CPU decode verification so unsupported codecs pass and corrupt files are confirmed and rejected.
+* **Settings toggles:** Added **Automatic / Off** switches for split-frame encoding (**Graphics card**) and CUDA file verification (**Check of converted files**), plus measured speed readouts. Run **Test graphics encoders** once after upgrading to benchmark and enable both on compatible NVIDIA GPUs.
 
 ## 0.1.7.11 · Windows release · 20 December 2026
 

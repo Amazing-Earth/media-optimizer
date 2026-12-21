@@ -89,6 +89,7 @@ export type SystemStatus = {
   updates: import('./releases').UpdateStatus
   secret_store: { secure: boolean; name: string | null }
   version: string; data_dir: string; service: boolean; can_open_files: boolean; workers_running: boolean; verified_hw_encoders: string[]
+  hw_tested_version?: string | null; hw_test_needed?: boolean; cpu_encoders?: Record<string, number>
   paused: boolean; held: string | null; in_schedule: boolean
   ui_hash?: string | null
   counts?: { queue: number; review: number; subtitles: number }

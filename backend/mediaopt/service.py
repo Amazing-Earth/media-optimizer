@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import os
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -30,7 +31,7 @@ import win32serviceutil
 import win32ts
 import winerror
 
-from .config import Settings
+from .config import Settings, cli_command, is_packaged
 from .logfile import log_to_file
 
 NAME = "MediaOptimizer"
@@ -185,7 +186,7 @@ def _protect_data_folder() -> None:
 
 
 def _install(scm, handle) -> None:
-    command = f'"{sys.executable}" service run'
+    command = subprocess.list2cmdline(cli_command("service", "run", gui=False))
     auto = win32service.SERVICE_AUTO_START
     if handle:
         win32service.ChangeServiceConfig(handle, win32service.SERVICE_NO_CHANGE, auto, win32service.SERVICE_NO_CHANGE,
@@ -253,7 +254,7 @@ def command(action: str) -> None:
         return _run()
     if action not in ("install", "remove", "start", "stop"):
         sys.exit("usage: MediaOptimizer service install|remove|start|stop")
-    if action == "install" and not getattr(sys, "frozen", False):
+    if action == "install" and not is_packaged():
         sys.exit("Only the installed program can be a service.")
     os.environ["MEDIAOPT_SERVICE"] = "1"
     try:

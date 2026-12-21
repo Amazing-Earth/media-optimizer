@@ -502,16 +502,22 @@ class WorkerPool:
         jobs.begin_step(self.db, jid, "convert")
         decoder = handbrake.choose_decoder(prof, enc, verified, self.setting("hw_decoding", {}),
                                            "HDR10+" if dyn.found.plus else src_info.hdr)
-        if dyn.how == "encoder" or dyn.found.dv_profile not in (None, 8):
-            # Only HandBrake's own decoder passes the data on. Two layers in one video were not tested with a card.
+        if dyn.how == "encoder" or (dyn.found.dv_profile not in (None, 8)
+                                    and not (dyn.found.dv_profile == 7 and decoder == "nvdec")):
+            # Only HandBrake's own decoder passes the data on; for dual-layer profile 7 only NVDEC is verified.
             decoder = None
         extraction = dynamic_hdr.Extraction(src, dyn.found, tmp_root / f"job-{jid}-hdr", self.ffmpeg_path) \
             if dyn.how == "inject" else None
 
-        def convert(decoder: str | None) -> None:
+        use_split = handbrake.choose_split_encode(
+            enc, src_info, prof, self.setting("hw_split_encode", {}),
+            self.setting("split_encode", "auto"), int(self.setting("gpu_workers", 1)))
+
+        def convert(decoder: str | None, split: bool = False) -> None:
             cmd = handbrake.build_command(self.hb.path, src, str(out), prof, enc, src_info, decoder,
-                                          dynamic_hdr=not dyn.found or dyn.how == "encoder")
-            jobs.set_status(self.db, jid, "converting", f"encoding with {enc}, "
+                                          dynamic_hdr=not dyn.found or dyn.how == "encoder", split_encode=split)
+            jobs.set_status(self.db, jid, "converting",
+                            f"encoding with {enc}{' (split-frame)' if split else ''}, "
                             f"decoding on the {'graphics card' if decoder else 'processor'}",
                             command=json.dumps(cmd), engine_version=f"HandBrake {self.hb.version}",
                             output_path=str(out), verified_sha256=None)
@@ -520,14 +526,27 @@ class WorkerPool:
         show = self._shows(jid)
         try:
             try:
-                convert(decoder)
+                convert(decoder, use_split)
             except RuntimeError as e:
                 self._check_cancelled(jid)
-                if not decoder:
+                if use_split:
+                    log(f"Split-frame encoding failed ({e}); trying again without split-frame")
+                    _remove(out)
+                    try:
+                        convert(decoder, False)
+                    except RuntimeError as e2:
+                        self._check_cancelled(jid)
+                        if not decoder:
+                            raise
+                        log(f"Decoding on the graphics card failed ({e2}); trying again with the processor")
+                        _remove(out)
+                        convert(None, False)
+                elif decoder:
+                    log(f"Decoding on the graphics card failed ({e}); trying again with the processor")
+                    _remove(out)
+                    convert(None, False)
+                else:
                     raise
-                log(f"Decoding on the graphics card failed ({e}); trying again with the processor")
-                _remove(out)
-                convert(None)
             if not out.exists() or out.stat().st_size == 0:
                 raise RuntimeError("HandBrake reported success but produced no output")
             if extraction:
@@ -574,12 +593,16 @@ class WorkerPool:
         # 6-9. verify
         jobs.begin_step(self.db, jid, "verify")
         jobs.set_status(self.db, jid, "verifying", "Comparing the new file with the original", progress=0, eta_s=None)
+        verify_hw = verify.choose_hw_verify(self.setting("hw_verify", {}), self.setting("gpu_verify", "auto"))
+        if verify_hw:
+            log(f"Verifying with the graphics card ({verify_hw.upper()})")
         before_check = out.stat()
         res = verify.verify_output(tracks.expected(prof, src_info), st.st_size, str(out), prof,
                                    self.ffprobe_path, self.ffmpeg_path,
                                    decode_mode=self.setting("decode_check", "full"), source_path=src,
                                    added_subtitles=[o.language for o in added],
-                                   register=lambda p: self._register(jid, p), progress=show, dynamic=dyn)
+                                   register=lambda p: self._register(jid, p), progress=show, dynamic=dyn,
+                                   hwaccel=verify_hw)
         self._check_cancelled(jid)
         log("Verification: " + res.summary())
         out_size = out.stat().st_size

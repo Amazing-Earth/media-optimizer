@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from conftest import ROOT
 
+from mediaopt import config, engines, secrets
 from mediaopt import db as db_mod
-from mediaopt import engines
 from mediaopt.config import Settings
 from mediaopt.db import MIGRATIONS, Database, NewerDatabase
 from mediaopt.engines import subsync
@@ -75,6 +75,46 @@ def test_packaged_program_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(subsync, "_run", lambda cmd, *a: seen.append(cmd) or "")
     subsync._ffsubsync(["a", "b"], None)
     assert seen == [[str(exe), "--ffsubsync", "a", "b"]]
+
+
+def test_embedded_packaged_program_paths(tmp_path, monkeypatch):
+    root = tmp_path / "MediaOptimizer"
+    py_exe = root / "python" / "python.exe"
+    py_exe.parent.mkdir(parents=True)
+    py_exe.write_bytes(b"")
+    pyw_exe = root / "python" / "pythonw.exe"
+    pyw_exe.write_bytes(b"")
+    (root / config.MARKER).write_text('{"runtime":"embed","python":"3.12.10"}', encoding="utf-8")
+    (root / "web").mkdir()
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    tool_name = "dovi_tool.exe" if os.name == "nt" else "dovi_tool"
+    dovi = bin_dir / tool_name
+    dovi.write_bytes(b"")
+    (bin_dir / "opensubtitles.key").write_text("test-key-123\n", encoding="utf-8")
+
+    monkeypatch.delenv("MEDIAOPT_DATA_DIR", raising=False)
+    monkeypatch.delenv("MEDIAOPT_SERVICE", raising=False)
+    monkeypatch.delenv("MEDIAOPT_WEB_DIR", raising=False)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(sys, "executable", str(py_exe))
+    monkeypatch.setattr(config.sys, "platform", "win32")
+    monkeypatch.setenv("PROGRAMDATA", "P")
+    monkeypatch.setenv("LOCALAPPDATA", "L")
+
+    assert config.is_packaged() is True
+    assert config.app_root() == root.resolve()
+    assert config.default_data_dir().parts[0] == "P"
+    assert Settings().web_dir == root.resolve() / "web"
+    assert engines.find_executable("dovi_tool") == str(dovi.resolve())
+    assert secrets.built_in("opensubtitles") == "test-key-123"
+    assert config.cli_command("run") == [str(py_exe), "-m", "mediaopt", "run"]
+    if os.name == "nt":
+        assert config.cli_command("tray", "--quiet", gui=True) == [str(pyw_exe), "-m", "mediaopt", "tray", "--quiet"]
+    seen = []
+    monkeypatch.setattr(subsync, "_run", lambda cmd, *a: seen.append(cmd) or "")
+    subsync._ffsubsync(["a", "b"], None)
+    assert seen == [[str(py_exe), "-W", "ignore::RuntimeWarning", "-m", "ffsubsync.ffsubsync", "a", "b"]]
 
 
 def test_service_explains_mapped_drives(app_env, monkeypatch):

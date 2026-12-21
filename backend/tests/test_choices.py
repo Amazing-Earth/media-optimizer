@@ -234,6 +234,27 @@ def test_open_takes_jobs_not_paths(app_env, tmp_path, monkeypatch):
     assert len(ran) == 2
 
 
+def test_opener_picks_explorer_or_player_window():
+    existing = [
+        (10, "Chrome_WidgetWin_1", "Media Optimizer - Google Chrome", True),
+        (20, "CabinetWClass", "Downloads - File Explorer", True),
+        (30, "CabinetWClass", "Twelve Monkeys (1995) - File Explorer", False),
+    ]
+    before = {10, 20}
+    # Prefers a brand-new visible Explorer window.
+    assert opener._find_target_window(
+        [*existing, (40, "CabinetWClass", "Movies - File Explorer", True)], before, "Twelve Monkeys (1995)", False
+    ) == 40
+    # Falls back to an existing/minimized Explorer window matching the folder name.
+    assert opener._find_target_window(existing, before, "Twelve Monkeys (1995)", False) == 30
+    # For Play, picks the new visible non-shell window and ignores Chrome/Explorer.
+    assert opener._find_target_window(
+        [*existing, (50, "Shell_TrayWnd", "Taskbar", True), (60, "vlc", "Movie.mkv - VLC", True)],
+        before, "Twelve Monkeys (1995)", True
+    ) == 60
+    assert opener._find_target_window(existing, before, "Twelve Monkeys (1995)", True) is None
+
+
 # ---- why a video is left out -------------------------------------------------
 def test_every_reason_has_a_kind():
     media = {"size_bytes": 30 * 2**30, "duration_s": 7200, "width": 3840, "height": 2160, "fps": 24,

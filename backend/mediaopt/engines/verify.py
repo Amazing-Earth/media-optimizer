@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..langcodes import _lang
 from . import dynamic_hdr, find_executable
@@ -91,12 +92,23 @@ def _compare_hdr(res: VerifyResult, source: dict[str, float], out: dict[str, flo
 
 
 DECODE_MODES = ("full", "sample")
+HW_VERIFY_MODES = ("auto", "off")
+CLEARLY_FASTER = 1.15
+
+
+def choose_hw_verify(speeds: dict, mode: str = "auto") -> str | None:
+    """Return 'cuda' when benchmarked faster and verified to catch corruption."""
+    if mode != "auto":
+        return None
+    s = speeds.get("cuda") or {}
+    return "cuda" if s.get("cpu_fps") and s.get("gpu_fps", 0) >= CLEARLY_FASTER * s["cpu_fps"] else None
 
 
 def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
                  duration_s: float | None = None, register: Callable | None = None,
                  timeout: int = 6 * 3600,
-                 progress: Callable[[float, int | None, str], None] | None = None) -> tuple[bool, str]:
+                 progress: Callable[[float, int | None, str], None] | None = None,
+                 hwaccel: str | None = None, fallback_cpu: bool = True) -> tuple[bool, str]:
     """Decode the file and report any decoder errors.
 
     ``full`` decodes everything (slow but thorough). ``sample`` decodes three
@@ -116,15 +128,21 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
     def show(seconds: float) -> None:
         if progress and total:
             part, spent = min(1.0, seconds / total), time.monotonic() - began
-            progress(part, round(spent * (1 - part) / part) if part > 0.005 and spent > 3 else None,
-                     "Playing the new file from start to end to find errors" if windows[0][0] is None
-                     else "Playing three parts of the new file to find errors")
+            if hwaccel:
+                label = ("Checking the new file with the graphics card" if windows[0][0] is None
+                         else "Checking three parts of the new file with the graphics card")
+            else:
+                label = ("Playing the new file from start to end to find errors" if windows[0][0] is None
+                         else "Playing three parts of the new file to find errors")
+            progress(part, round(spent * (1 - part) / part) if part > 0.005 and spent > 3 else None, label)
     show(0)
     errors = []
     for start, length in windows:
         cmd = [exe, "-hide_banner", "-nostdin", "-v", "error", "-xerror", "-nostats", "-progress", "pipe:1"]
         if start is not None:
             cmd += ["-ss", f"{start:.2f}"]
+        if hwaccel == "cuda":
+            cmd += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
         cmd += ["-i", path]
         if length is not None:
             cmd += ["-t", str(length)]
@@ -156,7 +174,39 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
         before += length or 0
         if proc.returncode != 0 or err:
             errors.append(err[:500] or f"exit {proc.returncode}")
+    if errors and hwaccel and fallback_cpu:
+        return decode_check(path, ffmpeg, mode, duration_s, register, timeout, progress,
+                            hwaccel=None, fallback_cpu=False)
     return (not errors), "; ".join(errors)
+
+
+def measure_hw_verify(sample: str, frames: int, ffmpeg: str | None = None,
+                      workdir: Path | None = None) -> dict | None:
+    """Benchmark CPU vs CUDA decode verification and prove CUDA detects a truncated file."""
+    t0 = time.monotonic()
+    ok_cpu, _ = decode_check(sample, ffmpeg, mode="full", hwaccel=None, fallback_cpu=False)
+    cpu_s = time.monotonic() - t0
+    if not ok_cpu:
+        return None
+    t1 = time.monotonic()
+    ok_gpu, _ = decode_check(sample, ffmpeg, mode="full", hwaccel="cuda", fallback_cpu=False)
+    gpu_s = time.monotonic() - t1
+    if not ok_gpu:
+        return None
+    corrupt_dir = workdir if workdir is not None else Path(sample).parent
+    corrupt = corrupt_dir / "verify-corrupt-test.mkv"
+    try:
+        raw = Path(sample).read_bytes()
+        corrupt.write_bytes(raw[:int(len(raw) * 0.6)])
+        ok_bad, _ = decode_check(str(corrupt), ffmpeg, mode="full", hwaccel="cuda", fallback_cpu=False)
+        if ok_bad:
+            return None
+    finally:
+        corrupt.unlink(missing_ok=True)
+    return {
+        "cpu_fps": round(frames / max(cpu_s, 0.05), 1),
+        "gpu_fps": round(frames / max(gpu_s, 0.05), 1),
+    }
 
 
 def _plain(hdr: str | None) -> str | None:
@@ -194,7 +244,7 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
                   ffmpeg_path: str | None = None, decode_mode: str = "full",
                   source_path: str | None = None, added_subtitles: list[str | None] | None = None,
                   register: Callable | None = None, progress: Callable | None = None,
-                  dynamic: dynamic_hdr.Plan | None = None) -> VerifyResult:
+                  dynamic: dynamic_hdr.Plan | None = None, hwaccel: str | None = None) -> VerifyResult:
     """``added_subtitles``: languages of the tracks we put after the original subtitles.
     ``dynamic``: what should be left of Dolby Vision and HDR10+."""
     res = VerifyResult(ok=True)
@@ -252,6 +302,6 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
     res.add("nonempty media", source_size > 0 and os.path.getsize(output_path) > 0)
 
     ok, detail = decode_check(output_path, ffmpeg_path, decode_mode, out.duration_s, register,
-                              progress=progress)
+                              progress=progress, hwaccel=hwaccel)
     res.add("decodes without errors", ok, detail)
     return res

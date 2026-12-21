@@ -8,6 +8,7 @@ import { api, type SystemStatus } from '../api'
 import { releaseStatus } from '../releases'
 import AppInfo from './AppInfo'
 import { Button } from './ui'
+import UpdateBenchmarkModal from './UpdateBenchmarkModal'
 import Welcome from './Welcome'
 import { usePoll } from './hooks'
 
@@ -137,6 +138,7 @@ export default function Layout() {
         </div>
       </main>
       <Welcome />
+      <UpdateBenchmarkModal sys={sys} staleUi={staleUi} onDone={refresh} />
     </div>
   )
 }

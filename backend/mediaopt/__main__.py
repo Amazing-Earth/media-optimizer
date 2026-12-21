@@ -96,6 +96,9 @@ def main() -> None:
     if getattr(sys, "frozen", False) and Path(sys.executable).stem == "MediaOptimizerTray":
         from .tray import main as tray
         return tray(sys.argv[1:])
+    if sys.argv[1:2] == ["tray"] and sys.platform == "win32":
+        from .tray import main as tray
+        return tray(sys.argv[2:])
     if sys.argv[1:2] == ["--ffsubsync"]:
         return _ffsubsync(sys.argv[2:])
     if sys.argv[1:] == ["--version"]:

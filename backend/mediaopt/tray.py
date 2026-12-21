@@ -37,7 +37,7 @@ import win32gui
 import winerror
 from win32com.shell import shell, shellcon
 
-from .config import Settings
+from .config import Settings, app_root, cli_command, runtime_executable
 from .startup_window import StartupWindow
 
 _local_open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
@@ -66,8 +66,14 @@ def starts_with_windows() -> bool:
         return True
 
 
+def _startup_command() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" --quiet'
+    return subprocess.list2cmdline(cli_command("tray", "--quiet", gui=True))
+
+
 def start_with_windows(on: bool) -> None:
-    for key, value in ((APPROVED_KEY, None), (RUN_KEY, f'"{sys.executable}" --quiet' if on else None)):
+    for key, value in ((APPROVED_KEY, None), (RUN_KEY, _startup_command() if on else None)):
         try:
             with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
                 if value:
@@ -84,7 +90,7 @@ class Runner:
 
     def __init__(self, settings: Settings, command: list[str] | None = None):
         self.url = f"http://127.0.0.1:{settings.port}"
-        self.command = command or [str(Path(sys.executable).with_name("MediaOptimizer.exe")), "run"]
+        self.command = command or cli_command("run", gui=False)
         self.process: subprocess.Popen | None = None
         self._restarts: list[float] = []
         self.progress: tuple[str, int, int] | None = None
@@ -188,11 +194,13 @@ def _tell(text: str, icon: int = win32con.MB_ICONINFORMATION, owner: int = 0) ->
 
 def _as_administrator(arguments: str) -> bool:
     """Run the installed program once with administrator rights. Windows asks the user first."""
+    exe = runtime_executable(gui=False)
+    params = arguments if getattr(sys, "frozen", False) else f"-m mediaopt {arguments}"
     try:
         started = shell.ShellExecuteEx(
             fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", nShow=win32con.SW_HIDE,
-            lpDirectory=str(Path(sys.executable).parent),
-            lpFile=str(Path(sys.executable).with_name("MediaOptimizer.exe")), lpParameters=arguments)
+            lpDirectory=str(exe.parent),
+            lpFile=str(exe), lpParameters=params)
     except pywintypes.error:
         return False  # "No" in the Windows question
     win32event.WaitForSingleObject(started["hProcess"], win32event.INFINITE)
@@ -228,6 +236,17 @@ class Tray:
     # ---- showing ---------------------------------------------------------
     @staticmethod
     def _load_image() -> int:
+        root = app_root()
+        ico = (root / "mediaopt.ico") if root is not None else (
+            Path(__file__).resolve().parents[2] / "packaging" / "mediaopt.ico")
+        if ico.is_file():
+            try:
+                handle = win32gui.LoadImage(
+                    0, str(ico), win32con.IMAGE_ICON, 0, 0, win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
+                if handle:
+                    return handle
+            except pywintypes.error:
+                pass
         try:
             large, small = win32gui.ExtractIconEx(sys.executable, 0)
             for extra in [*large, *small[1:]]:
@@ -513,7 +532,7 @@ def main(arguments: list[str]) -> None:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
                 winreg.QueryValueEx(k, TITLE)
-                winreg.SetValueEx(k, TITLE, 0, winreg.REG_SZ, f'"{sys.executable}" --quiet')
+                winreg.SetValueEx(k, TITLE, 0, winreg.REG_SZ, _startup_command())
         except FileNotFoundError:
             pass
         return

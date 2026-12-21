@@ -11,6 +11,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from ..config import app_root
+
 # Programs installed by winget for all users. The service may start before Windows knows the new PATH.
 _WINGET_LINKS = r"C:\Program Files\WinGet\Links"
 _WINDOWS_HINTS = {
@@ -27,18 +29,19 @@ _WINDOWS_HINTS = {
 
 def find_executable(name: str, override: str | None = None, data_dir: Path | None = None) -> str | None:
     """Installed services must never inherit an interactive user's executable search path."""
-    frozen = getattr(sys, "frozen", False)
+    root = app_root()
+    packaged = root is not None
     protected = sys.platform == "win32" and os.environ.get("MEDIAOPT_SERVICE") == "1"
-    if sys.platform == "win32" and frozen:
+    if sys.platform == "win32" and packaged:
         import ctypes
         protected = protected or bool(ctypes.windll.shell32.IsUserAnAdmin())
     if override and not protected:
         return override if Path(override).is_file() else shutil.which(override)
     exe = name + (".exe" if sys.platform == "win32" else "")
-    if frozen:
-        internal = Path(sys._MEIPASS) / exe
-        if internal.is_file():
-            return str(internal)
+    if root is not None:
+        for candidate in (root / "bin" / exe, root / exe):
+            if candidate.is_file():
+                return str(candidate)
     if sys.platform == "win32":
         base = Path(os.environ.get("ProgramFiles", r"C:\Program Files")).resolve()
         candidates = [Path(x) for x in _WINDOWS_HINTS.get(name, [])]
@@ -54,6 +57,6 @@ def find_executable(name: str, override: str | None = None, data_dir: Path | Non
     found = shutil.which(name)
     if found:
         return found
-    if not frozen and data_dir and (managed := data_dir / "tools" / exe).is_file():
+    if not packaged and data_dir and (managed := data_dir / "tools" / exe).is_file():
         return str(managed)
     return None

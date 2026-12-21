@@ -3,8 +3,13 @@
   #error Run scripts\build-installer.ps1
 #endif
 #define AppName "Media Optimizer"
-#define Exe "MediaOptimizer.exe"
-#define TrayExe "MediaOptimizerTray.exe"
+#define Exe "python\python.exe"
+#define TrayExe "python\pythonw.exe"
+#define CliArgs "-m mediaopt "
+#define TrayArgs "-m mediaopt tray "
+; Legacy PyInstaller executable names, so upgrades over <=0.1.7.14 close and replace them cleanly.
+#define LegacyExe "MediaOptimizer.exe"
+#define LegacyTrayExe "MediaOptimizerTray.exe"
 ; A separate copy for trying the setup out, beside an installed app: ISCC /DTest. It needs no administrator, so it
 ; has no service, and its data folder and address come from MEDIAOPT_DATA_DIR and MEDIAOPT_PORT.
 #ifdef Test
@@ -34,10 +39,9 @@ LicenseFile=..\LICENSE
 OutputDir=..\build\installer
 OutputBaseFilename={#OutputName}
 SetupIconFile=mediaopt.ico
-UninstallDisplayIcon={app}\{#Exe}
+UninstallDisplayIcon={app}\mediaopt.ico
 Compression=lzma2
 SolidCompression=yes
-; The two programs are nearly the same. A larger dictionary stores the second almost for free.
 LZMADictionarySize=65536
 WizardStyle=modern
 CloseApplications=no
@@ -48,8 +52,14 @@ Name: engines; Description: "Set up HandBrakeCLI, FFmpeg and MKVToolNix if they 
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [InstallDelete]
-; Files of an older version must not mix with the new ones. User data is not here.
+; Remove legacy PyInstaller binaries and prior runtime folders so versions never mix. User data is not here.
 Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\{#LegacyExe}"
+Type: files; Name: "{app}\{#LegacyTrayExe}"
+Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\web"
+Type: filesandordirs; Name: "{app}\bin"
+Type: files; Name: "{app}\mediaopt-installed.json"
 ; Until 2026-12-16 these were links to the web page.
 Type: files; Name: "{autoprograms}\{#AppName}.url"
 Type: files; Name: "{autodesktop}\{#AppName}.url"
@@ -63,11 +73,11 @@ Source: "..\docs\OPENSUBTITLES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#TrayExe}"; Comment: "Open {#AppName} in the browser"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#TrayExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#TrayExe}"; Parameters: "-m mediaopt tray"; IconFilename: "{app}\mediaopt.ico"; Comment: "Open {#AppName} in the browser"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#TrayExe}"; Parameters: "-m mediaopt tray"; IconFilename: "{app}\mediaopt.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#TrayExe}"; Description: "Open {#AppName} in the browser"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\{#TrayExe}"; Parameters: "-m mediaopt tray"; Description: "Open {#AppName} in the browser"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\tools"
@@ -94,10 +104,13 @@ end;
 
 { As the person who started setup, whose drives and settings these are, also if an administrator typed a password. }
 function RunAsUser(const Params: String; Wait: TExecWait): Integer;
+var
+  FullParams: String;
 begin
-  if not ExecAsOriginalUser(ExpandConstant('{app}\{#TrayExe}'), Params, '', SW_SHOWNORMAL, Wait, Result) then
+  FullParams := '{#TrayArgs}' + Params;
+  if not ExecAsOriginalUser(ExpandConstant('{app}\{#TrayExe}'), FullParams, '', SW_SHOWNORMAL, Wait, Result) then
     Result := -1;
-  Log(Format('as user: {#TrayExe} %s -> %d', [Params, Result]));
+  Log(Format('as user: {#TrayExe} %s -> %d', [FullParams, Result]));
 end;
 
 procedure InitializeWizard();
@@ -149,30 +162,44 @@ begin
     Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
-{ Finds the app running outside the service: the icon next to the clock, or the older starter "Media Optimizer (my
-  account)". It locks its files. The service itself runs in session 0 and is left out. Allow the app to finish its own shutdown. }
+{ Finds the app running outside the service: embedded Python under Folder\python, or legacy PyInstaller exes under
+  Folder. The service itself runs in session 0 and is left out. }
 function OpenByHand(Folder: String; Close: Boolean): Boolean;
 var
-  Action: String;
+  PyFolder, Action: String;
 begin
+  PyFolder := Folder + '\python';
   StringChangeEx(Folder, '''', '''''', True);
+  StringChangeEx(PyFolder, '''', '''''', True);
   Action := '';
   if Close then
     Action := '$p | Wait-Process -Timeout 20; ';
   Result := RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''SilentlyContinue''; ' +
-    '$p = @(Get-Process MediaOptimizer, MediaOptimizerTray | Where-Object { $_.SessionId -ne 0 -and (Split-Path $_.Path) -eq ''' + Folder + ''' }); ' +
+    '$p = @(Get-Process MediaOptimizer, MediaOptimizerTray, python, pythonw | Where-Object { $_.SessionId -ne 0 -and $_.Path -and ((Split-Path $_.Path) -eq ''' + Folder + ''' -or (Split-Path $_.Path) -eq ''' + PyFolder + ''') }); ' +
     'if ($p) { ' + Action + 'exit 3 }; exit 0"') = 3;
 end;
 
-{ Request an orderly shutdown in the interactive session. }
+{ Request an orderly shutdown in the interactive session (embedded Python or legacy PyInstaller tray). }
 procedure CloseOpenApp(const Folder: String);
 var
   Code: Integer;
 begin
   if FileExists(Folder + '\{#TrayExe}') then
-    ExecAsOriginalUser(Folder + '\{#TrayExe}', '--quit', Folder, SW_HIDE, ewWaitUntilTerminated, Code);
+    ExecAsOriginalUser(Folder + '\{#TrayExe}', '{#TrayArgs}--quit', Folder, SW_HIDE, ewWaitUntilTerminated, Code)
+  else if FileExists(Folder + '\{#LegacyTrayExe}') then
+    ExecAsOriginalUser(Folder + '\{#LegacyTrayExe}', '--quit', Folder, SW_HIDE, ewWaitUntilTerminated, Code);
   if OpenByHand(Folder, False) then
     OpenByHand(Folder, True);
+end;
+
+function StopExistingService(const Folder: String): Integer;
+begin
+  if FileExists(Folder + '\{#Exe}') then
+    Result := RunHidden(Folder + '\{#Exe}', '{#CliArgs}service stop')
+  else if FileExists(Folder + '\{#LegacyExe}') then
+    Result := RunHidden(Folder + '\{#LegacyExe}', 'service stop')
+  else
+    Result := 0;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -190,16 +217,12 @@ begin
       end;
     end;
 #ifndef Test
-    if FileExists(OldFolder + '\{#Exe}') then begin
-      if RunHidden(OldFolder + '\{#Exe}', 'service stop') <> 0 then begin
-        Result := 'Could not stop the old service. Check Services before continuing.';
-        exit;
-      end;
+    if StopExistingService(OldFolder) <> 0 then begin
+      Result := 'Could not stop the old service. Check Services before continuing.';
+      exit;
     end;
 #endif
   end;
-  if not FileExists(App + '\{#Exe}') then
-    exit;
   if OpenByHand(App, False) then begin
     WasOpen := True;
     if SuppressibleMsgBox('Media Optimizer is open. It has to close for the update.' + #13#10#13#10 +
@@ -211,14 +234,14 @@ begin
     end;
   end;
 #ifndef Test
-  if RunHidden(App + '\{#Exe}', 'service stop') <> 0 then
+  if StopExistingService(App) <> 0 then
     Result := 'The running Media Optimizer service could not be stopped. Wait until it is idle, or stop it in services.msc, then try again.';
 #endif
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  App, Mode: String;
+  App: String;
 begin
   if CurStep <> ssPostInstall then
     exit;
@@ -233,17 +256,17 @@ begin
   WizardForm.StatusLabel.Caption := 'Starting Media Optimizer...';
   if ModePage.SelectedValueIndex = Service then begin
     { The data folder has to be writable for the user before their earlier settings can be moved there. }
-    if RunHidden(App, 'service install') <> 0 then
+    if RunHidden(App, '{#CliArgs}service install') <> 0 then
       RaiseException('Installing the Media Optimizer service failed. Check the Windows service account and setup log.');
     if RunAsUser('--bring-in', ewWaitUntilTerminated) <> 0 then
       SuppressibleMsgBox('The settings of "Media Optimizer (my account)" could not be brought over. They are still where they were.', mbError, MB_OK, IDOK);
     RunAsUser('--forget', ewWaitUntilTerminated);
-    if RunHidden(App, 'service start') <> 0 then
+    if RunHidden(App, '{#CliArgs}service start') <> 0 then
       SuppressibleMsgBox('The Media Optimizer service could not be started. Details are in ' +
         ExpandConstant('{#DataDir}\logs\service.log'), mbError, MB_OK, IDOK);
   end else begin
 #ifndef Test
-    if RunHidden(App, 'mode signin') <> 0 then
+    if RunHidden(App, '{#CliArgs}mode signin') <> 0 then
       SuppressibleMsgBox('The background service could not be removed. Media Optimizer may not be able to start.', mbError, MB_OK, IDOK);
     if PreserveStartup then
       RunAsUser('--refresh-startup', ewWaitUntilTerminated)
@@ -303,7 +326,9 @@ begin
   end;
 #ifndef Test
   if FileExists(ExpandConstant('{app}\{#Exe}')) then
-    Result := RunHidden(ExpandConstant('{app}\{#Exe}'), 'service remove') = 0
+    Result := RunHidden(ExpandConstant('{app}\{#Exe}'), '{#CliArgs}service remove') = 0
+  else if FileExists(ExpandConstant('{app}\{#LegacyExe}')) then
+    Result := RunHidden(ExpandConstant('{app}\{#LegacyExe}'), 'service remove') = 0
   else begin
     Code := RunHidden(ExpandConstant('{sys}\sc.exe'), 'query MediaOptimizer');
     Result := Code = 1060;

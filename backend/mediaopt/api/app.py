@@ -285,6 +285,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s_row = db.one("SELECT SUM(CASE WHEN status IN ('review_required','needs_review','failed') "
                        "THEN 1 ELSE 0 END) AS subs "
                        "FROM subtitles")
+        tested_ver = pool.setting("hw_tested_version", None)
+        dismissed_ver = pool.setting("hw_test_dismissed_version", None)
+        ffmpeg_exe = find_executable("ffmpeg", settings.ffmpeg_path)
+        has_engines = bool(hb and hb.path and ffmpeg_exe)
+        has_setup = bool(pool.setting("welcome_done", False) or db.one("SELECT 1 FROM libraries"))
+        hw_test_needed = bool(has_engines and has_setup and tested_ver != __version__ and dismissed_ver != __version__)
         return {
             "version": __version__,
             "data_dir": str(settings.data_dir),
@@ -304,11 +310,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                               "hardware_encoders": hb.hardware_encoders if hb else []},
                 "ffprobe": {"path": find_executable("ffprobe", settings.ffprobe_path),
                             "version": ffprobe.version(settings.ffprobe_path)},
-                "ffmpeg": {"path": find_executable("ffmpeg", settings.ffmpeg_path)},
+                "ffmpeg": {"path": ffmpeg_exe},
                 "dynamic_hdr": {"missing": dynamic_hdr.missing_tools()},
                 "ffsubsync": {"version": subsync.version()},
             },
             "verified_hw_encoders": pool.setting("verified_hw_encoders", []),
+            "cpu_encoders": pool.setting("cpu_encoders", {}),
+            "hw_tested_version": tested_ver,
+            "hw_test_needed": hw_test_needed,
             "secret_store": secrets.store(),
         }
 
@@ -332,6 +341,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "HandBrakeCLI not found")
         clip = pool.work_dir / "hardware-test.mkv"
         speeds = {}
+        split_speeds = {}
+        verify_speeds = {}
+        cpu_speeds = {}
         if sample_media_id is None:
             try:
                 ffmpeg.make_test_clip(clip, settings.ffmpeg_path)
@@ -345,6 +357,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             sample = m["path"]
         try:
             results = {e: handbrake.test_encoder(hb.path, e, sample, pool.work_dir) for e in hb.hardware_encoders}
+            for cenc in handbrake.CPU_BENCHMARK:
+                if cenc in hb.encoders:
+                    try:
+                        fps = handbrake.measure_cpu_encoder(hb.path, cenc, sample, pool.work_dir)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                        db.event("warning", "system", f"Could not time processor encoder {cenc}: {e}")
+                        continue
+                    if fps:
+                        cpu_speeds[cenc] = fps
             for enc in ("nvenc_h265_10bit", "qsv_h265_10bit"):
                 if results.get(enc):
                     decoder = handbrake.decoder_for(enc, [])
@@ -357,12 +378,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         continue
                     if speed:
                         speeds[decoder] = speed
+                    if enc == "nvenc_h265_10bit":
+                        split_dec = "nvdec" if speed else None
+                        for senc in handbrake.SPLIT_BENCHMARK:
+                            if not results.get(senc):
+                                continue
+                            try:
+                                sp = handbrake.measure_split_encode(
+                                    hb.path, senc, str(clip), handbrake.SPLIT_TEST_SECONDS * 24,
+                                    pool.work_dir, decoder=split_dec)
+                            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                                db.event("warning", "system", f"Could not time split-frame with {senc}: {e}")
+                                continue
+                            if sp:
+                                split_speeds[senc] = sp
+                        try:
+                            vs = verify.measure_hw_verify(str(clip), ffmpeg.CLIP_4K_FRAMES,
+                                                          settings.ffmpeg_path, pool.work_dir)
+                        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                            db.event("warning", "system", f"Could not time CUDA file verification: {e}")
+                            vs = None
+                        if vs:
+                            verify_speeds["cuda"] = vs
         finally:
             clip.unlink(missing_ok=True)
         ok = [e for e, v in results.items() if v]
         _set(db, "verified_hw_encoders", ok)
         _set(db, "hw_decoding", speeds)
-        return {"tested": results, "verified": ok, "decoding": speeds}
+        _set(db, "hw_split_encode", split_speeds)
+        _set(db, "hw_verify", verify_speeds)
+        _set(db, "cpu_encoders", cpu_speeds)
+        _set(db, "hw_tested_version", __version__)
+        _set(db, "hw_test_dismissed_version", None)
+        return {"tested": results, "verified": ok, "decoding": speeds,
+                "split_encode": split_speeds, "verify": verify_speeds,
+                "cpu_encoders": cpu_speeds, "tested_version": __version__}
 
     @app.get("/api/settings")
     def get_settings():
@@ -375,7 +425,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allowed = {"cpu_workers", "gpu_workers", "processing_window", "decode_check", "subtitle_vad",
                    movein.NOTICE, "opensubtitles_max_candidates", "watch_rescan_minutes", "pause_while_streaming",
                    "converted_suffix", "welcome_done", "subtitle_languages", "keep_dynamic_hdr",
-                   "keep_originals", updates.ENABLED}
+                   "keep_originals", updates.ENABLED, "split_encode", "gpu_verify",
+                   "hw_test_dismissed_version"}
         if key not in allowed:
             raise HTTPException(400, f"unknown setting; allowed: {sorted(allowed)}")
         new = value.get("value")
@@ -385,6 +436,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "processing_window needs a different start and end time, such as 23:00 and 07:00")
         if key == "decode_check" and new not in verify.DECODE_MODES:
             raise HTTPException(400, f"decode_check must be one of {list(verify.DECODE_MODES)}")
+        if key == "split_encode" and new not in handbrake.SPLIT_MODES:
+            raise HTTPException(400, f"split_encode must be one of {list(handbrake.SPLIT_MODES)}")
+        if key == "gpu_verify" and new not in verify.HW_VERIFY_MODES:
+            raise HTTPException(400, f"gpu_verify must be one of {list(verify.HW_VERIFY_MODES)}")
+        if key == "hw_test_dismissed_version" and new is not None and (
+                type(new) is not str or not 0 < len(new) <= 40):
+            raise HTTPException(400, "hw_test_dismissed_version must be a version string or null")
         switches = ("pause_while_streaming", "welcome_done", "keep_dynamic_hdr", "keep_originals", updates.ENABLED)
         if key in switches and type(new) is not bool:
             raise HTTPException(400, f"{key} must be true or false")

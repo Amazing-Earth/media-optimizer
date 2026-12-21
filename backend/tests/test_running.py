@@ -191,7 +191,7 @@ def test_start_with_windows(monkeypatch):
         tray.start_with_windows(True)
         assert tray.starts_with_windows()
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, tray.RUN_KEY) as k:
-            assert winreg.QueryValueEx(k, tray.TITLE)[0] == f'"{sys.executable}" --quiet'
+            assert winreg.QueryValueEx(k, tray.TITLE)[0] == tray._startup_command()
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, tray.APPROVED_KEY) as k:  # switched off in Task Manager
             winreg.SetValueEx(k, tray.TITLE, 0, winreg.REG_BINARY, bytes([3] + [0] * 11))
         tray.main(["--refresh-startup"])
