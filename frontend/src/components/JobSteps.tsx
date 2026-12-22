@@ -3,7 +3,7 @@ import { api, type Job } from '../api'
 import { Bar, Busy, Button } from './ui'
 import { left } from './progressText'
 
-const NAMES = { prepare: 'Prepare', subtitles: 'Check subtitles', convert: 'Convert', verify: 'Verify', save: 'Save' }
+const NAMES = { prepare: 'Prepare', sample: 'Test sample', subtitles: 'Check subtitles', convert: 'Convert', verify: 'Verify', save: 'Save' }
 const clock = (s: number) => {
   const n = Math.round(s), h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), two = (x: number) => String(x).padStart(2, '0')
   return h ? `${h}:${two(m)}:${two(n % 60)}` : `${m}:${two(n % 60)}`
@@ -19,12 +19,12 @@ export function JobTimes({ job }: { job: Job }) {
 
 /** Where a running conversion is: the steps, how far the current one is, and the time left for it. */
 export default function JobSteps({ job, onDone, onError }: { job: Job; onDone?: () => void; onError?: (m: string) => void }) {
-  const steps = ['Prepare', ...(job.checks_subtitles || job.checking || job.steps.some(s => s.name === 'subtitles') ? ['Check subtitles'] : []), 'Convert', 'Verify', 'Save', ...(job.asks_first && job.status !== 'replacing' ? ['Your approval'] : [])]
+  const steps = ['Prepare', ...(job.steps.some(s => s.name === 'sample') ? ['Test sample'] : []), ...(job.checks_subtitles || job.checking || job.steps.some(s => s.name === 'subtitles') ? ['Check subtitles'] : []), 'Convert', 'Verify', 'Save', ...(job.asks_first && job.status !== 'replacing' ? ['Your approval'] : [])]
   const running = job.steps.find(s => s.running)
   const now = running ? NAMES[running.name] : job.checking ? 'Check subtitles' : ({ preparing: 'Prepare', converting: 'Convert' } as Record<string, string>)[job.status] ?? 'Verify'
   const at = steps.indexOf(now)
   const measured = job.progress > 0  // nothing yet, or nothing to count: the bar moves to show that it is busy
-  const doing = now === 'Check subtitles' ? 'Comparing the subtitles with the speech' : now === 'Prepare' ? 'Getting ready'
+  const doing = now === 'Check subtitles' ? 'Comparing the subtitles with the speech' : now === 'Test sample' ? (job.message?.split('\n')[0] || 'Testing sample clips') : now === 'Prepare' ? 'Getting ready'
     : job.message?.startsWith('encoding') ? (job.fps ? `${job.fps} fps` : 'Starting') : job.message?.split('\n')[0]
   const took = (label: string) => { const s = job.steps.find(x => NAMES[x.name] === label); return s && s.seconds >= 1 ? clock(s.seconds) : '' }
   const skip = () => api.post(`/api/jobs/${job.id}/skip-subtitle-check`).then(onDone).catch(e => onError?.(String(e.message)))

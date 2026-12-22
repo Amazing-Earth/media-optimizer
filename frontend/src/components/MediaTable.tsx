@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Captions, ChevronLeft, ChevronRight, ListPlus, X } 
 import { type ReactNode, useState } from 'react'
 import {
   api, bytes, duration, formatAudioSummary, formatCodec, formatResolution,
-  type Media, type MediaCounts, plural, savings, syncSubtitles,
+  type Media, type MediaCounts, plural, type SamplerStatus, savings, syncSubtitles,
 } from '../api'
 import MediaDetailDrawer from './MediaDetailDrawer'
 import { useQueueVideos } from './QueueVideos'
@@ -77,8 +77,13 @@ const MOVIE_COLS: Col[] = [
     render: m => {
       const s = savings(m)
       if (s == null) return <span className="text-muted">–</span>
+      const est = m.sample_est_seconds ? `~${duration(m.sample_est_seconds)}` : null
       return <div className={s > 0 ? 'text-good' : 'text-muted'}>{bytes(s)}
-        {m.last_output_size != null && <div className="text-xs text-muted">Last run</div>}
+        {m.last_output_size != null
+          ? <div className="text-xs text-muted">Last run</div>
+          : m.sampled
+            ? <div className="text-xs text-muted"><Hint text={`Measured by 2×10s sample${m.sample_fps ? ` at ${m.sample_fps} fps` : ''}${est ? ` · estimated convert time ${est}` : ''}.`}><span className="inline-block">Sampled{est ? ` · ${est}` : ''}</span></Hint></div>
+            : null}
       </div>
     },
   },
@@ -138,6 +143,11 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
   )
 
   const data = loaded?.query === query ? loaded : null
+  const { data: sampler, refresh: refreshSampler } = usePoll(() => api.get<SamplerStatus>('/api/sampler/status'), 4000)
+  const samplerTotal = sampler?.libraries.reduce((n, l) => n + (l.active_mode === 'all' ? l.total : 0), 0) ?? 0
+  const samplerDone = sampler?.libraries.reduce((n, l) => n + (l.active_mode === 'all' ? l.sampled : 0), 0) ?? 0
+  const samplerPending = sampler?.libraries.reduce((n, l) => n + l.pending, 0) ?? 0
+  const showSampler = !!sampler && (sampler.running || samplerPending > 0)
 
   const toggleSort = (s?: string) => {
     if (!s) return
@@ -233,9 +243,24 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
 
       {movies && <p className="text-xs text-muted mb-3">
         Savings use the library profile. “Last run” shows a previous result for the same file and profile.
+        “Sampled” shows a measured 2×10s sample result and estimated convert time.
         Other values are estimates. {minimum !== '' && 'Movies without an estimate are hidden. '}
         This filter never discards a conversion.
       </p>}
+      {showSampler && sampler && (
+        <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs">
+          <div className="min-w-0 flex-1">
+            <span className="font-medium text-fg">
+              {sampler.paused ? 'Sample testing paused' : sampler.running ? 'Measuring real savings' : 'Sample testing queued'}
+            </span>
+            {samplerTotal > 0 && <span className="text-muted tabular-nums"> · {samplerDone} of {samplerTotal} measured</span>}
+            {sampler.current && <span className="text-muted truncate"> · Testing {sampler.current.title} (clip {sampler.current.clip}/{sampler.current.clips})</span>}
+          </div>
+          <Button onClick={() => api.post(`/api/sampler/pause?paused=${!sampler.paused}`).then(() => { refreshSampler(); refresh() })}>
+            {sampler.paused ? 'Resume' : 'Pause'}
+          </Button>
+        </div>
+      )}
       {notice}
       <StatusHelp />
 

@@ -58,6 +58,7 @@
 html, body, #root { height: 100%; }
 body { background: var(--bg); color: var(--fg); font-family: Inter, system-ui, "Segoe UI", sans-serif; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.secret-masked { -webkit-text-security: disc; }
 
 .inp { height: 2rem; padding: 0 .625rem; border-radius: .375rem; background: var(--bg); border: 1px solid var(--line); }
 

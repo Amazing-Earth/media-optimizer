@@ -47,10 +47,13 @@ def test_h264_never_takes_hdr(hdr):
 
 
 def test_h264_is_not_expected_to_shrink_an_efficient_file():
-    m = {"duration_s": 7200, "size_bytes": 25 * 10**8, "width": 1920, "height": 1080, "fps": 24, "video_codec": "hevc",
-         "audio_codecs": "ac3"}
-    assert rules.estimate_size(m, profiles.get("balanced@h264")) > m["size_bytes"]
-    assert rules.estimate_size(m, profiles.get("balanced")) < m["size_bytes"]
+    tight = {"duration_s": 7200, "size_bytes": 25 * 10**8, "width": 1920, "height": 1080, "fps": 24,
+             "video_codec": "hevc", "audio_codecs": "ac3"}
+    assert rules.estimate_size(tight, profiles.get("balanced@h264")) > tight["size_bytes"]
+    assert rules.estimate_size(tight, profiles.get("balanced")) > tight["size_bytes"]
+    generous = {**tight, "size_bytes": 10 * 10**9}
+    assert rules.estimate_size(generous, profiles.get("balanced@h264")) > generous["size_bytes"]
+    assert rules.estimate_size(generous, profiles.get("balanced")) < generous["size_bytes"]
 
 
 # ---- asking first ----------------------------------------------------------
@@ -270,7 +273,8 @@ def test_every_reason_has_a_kind():
     assert kind(profile="original") == "no_convert"
     assert kind({"converted_at": "2026-12-15"}) == kind({"optimized_profile": "balanced"}) == "converted"
     assert kind(min_size_bytes=2**40) == "small_file"
-    assert kind({"size_bytes": 3 * 2**30}) == ""
+    assert kind({"size_bytes": 20 * 2**30}) == ""
+    assert kind({"size_bytes": 3 * 2**30}) == "small_gain"
     assert kind({"size_bytes": 3 * 2**30, "bitrate": 40_000_000}) == "small_gain"
 
 

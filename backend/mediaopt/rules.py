@@ -66,15 +66,19 @@ def estimate_size(media: dict, profile: dict) -> int | None:
     total_bps = media.get("bitrate") or int(size * 8 / dur)
     src_video_bps = max(total_bps - a_bps, int(total_bps * 0.3))
     fps = fps if 0 < fps <= 240 else 24.0
-    target_video_bps = profile_bps = w * h * fps * profile.get("bpp", 0.042)
-    efficient = (media.get("video_codec") or "").lower() in _EFFICIENT
-    if efficient:
-        # At or below the target bits per pixel there is little left to gain: assume ~10%. High-bitrate
-        # sources (e.g. 4K remuxes) do reach the target, so they are not capped.
-        target_video_bps = min(target_video_bps, src_video_bps * 0.9)
-    est_video_bps = min(src_video_bps, target_video_bps)
-    if efficient and profile.get("codec") == "h264":  # an older format needs more room for the same picture
-        est_video_bps = min(profile_bps, src_video_bps * 1.5)
+    profile_bps = w * h * fps * profile.get("bpp", 0.042)
+    src_codec = (media.get("video_codec") or "").lower()
+    target_codec = (profile.get("codec") or "hevc").lower()
+    efficient = src_codec in _EFFICIENT
+    if efficient and target_codec == "h264":
+        # An older format needs more room for the same picture.
+        est_video_bps = max(profile_bps, src_video_bps * 1.25)
+    elif efficient and target_codec == "hevc":
+        # Re-encoding an already-efficient source into H.265 (especially on GPU NVENC)
+        # carries a re-encode margin; never invent fake savings below target bitrate.
+        est_video_bps = profile_bps * 1.20
+    else:
+        est_video_bps = profile_bps
     return int((est_video_bps + min(a_bps, out_a_bps)) * dur / 8)
 
 

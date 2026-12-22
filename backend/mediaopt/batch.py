@@ -22,6 +22,29 @@ SUBS_KIND = ("(SELECT CASE WHEN SUM(s.codec IN ('subrip','srt','mov_text','webvt
              "AND (s.kind='embedded' OR s.size_bytes IS NOT NULL OR s.origin IS NULL))")
 
 
+def sample_skip_message(size_bytes: int, predicted: int) -> str:
+    """Human-readable explanation when a sample predicts little or no space savings."""
+    def fmt(n: int) -> str:
+        v = float(abs(n))
+        for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
+            if v < 1024 or unit == "PB":
+                text = f"{v:.0f}" if v >= 100 or unit == "B" else f"{v:.1f}"
+                return f"{'-' if n < 0 else ''}{text} {unit}"
+            v /= 1024
+        return f"{n} B"
+
+    if predicted > size_bytes * 1.005:
+        delta = 100.0 * (predicted - size_bytes) / size_bytes
+        return (f"Already compressed: sample predicted {fmt(predicted)} "
+                f"({delta:.1f}% larger than {fmt(size_bytes)} original). Original kept.")
+    if predicted >= size_bytes * 0.995:
+        return (f"Already compressed: sample predicted {fmt(predicted)} "
+                f"(about the same size as {fmt(size_bytes)} original). Original kept.")
+    delta = 100.0 * (size_bytes - predicted) / size_bytes
+    return (f"Already compressed: sample predicted {fmt(predicted)} "
+            f"(only {delta:.1f}% smaller than {fmt(size_bytes)} original). Original kept.")
+
+
 def plan(db: Database, profile_key: str | None = None, library_id: int | None = None) -> dict:
     """``profile_key`` None: each library's own profile.
 
@@ -33,7 +56,7 @@ def plan(db: Database, profile_key: str | None = None, library_id: int | None = 
     chosen = {i: profiles.get(profile_key or x["profile"], db) for i, x in libs.items()}
     ending = converted.suffix(db)
     turned_down = {(r["media_id"], r["profile"], r["source_size"], r["source_mtime_ns"]) for r in db.query(
-        "SELECT media_id, profile, source_size, source_mtime_ns FROM jobs WHERE status='rejected'")}
+        "SELECT media_id, profile, source_size, source_mtime_ns FROM jobs WHERE status IN ('rejected','skipped')")}
     items, left = [], Counter()
     for m in db.query("SELECT * FROM media_files WHERE missing=0 ORDER BY size_bytes DESC"):
         lib = libs.get(m["library_id"])
@@ -48,8 +71,15 @@ def plan(db: Database, profile_key: str | None = None, library_id: int | None = 
                 or (m["status"] == "completed" and lib["protection_mode"] == "dry_run"):
             left["tried"] += 1
         else:
+            sampled_ok = (m["sample_profile"] == prof["key"] and m["sample_size_bytes"] is not None)
             d = rules.evaluate(m, lib, prof, ending)
-            if d.eligible:
+            if sampled_ok and d.kind in ("", "small_gain"):
+                if m["sample_size_bytes"] >= m["size_bytes"] * (1 - handbrake.SAMPLE_MIN_SAVINGS_RATIO):
+                    left["already_compressed"] += 1
+                else:
+                    items.append({**{k: m[k] for k in _FIELDS}, "est_size_bytes": m["sample_size_bytes"],
+                                  "library": lib["name"]})
+            elif d.eligible:
                 items.append({**{k: m[k] for k in _FIELDS}, "est_size_bytes": d.est_size_bytes,
                               "library": lib["name"]})
             else:
@@ -69,7 +99,21 @@ def explain(db: Database, rows: list[dict]) -> None:
         if m["library_id"] not in libs:
             lib = db.one("SELECT * FROM libraries WHERE id=?", (m["library_id"],))
             libs[lib["id"]] = lib, profiles.get(lib["profile"], db)
-        d = rules.evaluate(m, *libs[m["library_id"]], ending)
+        lib, prof = libs[m["library_id"]]
+        if r["status"] == "skipped":
+            if (m["sample_profile"] == prof["key"] and m["sample_size_bytes"] is not None
+                    and m["sample_size_bytes"] >= m["size_bytes"] * (1 - handbrake.SAMPLE_MIN_SAVINGS_RATIO)):
+                r["reason"] = {"kind": "already_compressed",
+                               "text": sample_skip_message(m["size_bytes"], m["sample_size_bytes"])}
+                continue
+            skip_job = db.one(
+                "SELECT message FROM jobs WHERE media_id=? AND profile=? AND source_size=? "
+                "AND source_mtime_ns=? AND status='skipped' ORDER BY id DESC LIMIT 1",
+                (m["id"], prof["key"], m["size_bytes"], m["mtime_ns"]))
+            if skip_job:
+                r["reason"] = {"kind": "already_compressed", "text": skip_job["message"]}
+                continue
+        d = rules.evaluate(m, lib, prof, ending)
         # The rules would convert it, so it was left out because its result was turned down.
         kind = "rejected" if d.eligible else d.kind
         r["reason"] = {"kind": kind, "text": f"{d.reason[0].upper()}{d.reason[1:]}."

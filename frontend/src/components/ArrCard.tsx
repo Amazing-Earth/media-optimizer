@@ -1,8 +1,27 @@
-import { type FormEvent, useState } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
+import { type FormEvent, type ReactNode, useState } from 'react'
 import { api, type ArrFolder, type Server } from '../api'
 import SecretNote from './SecretNote'
 import { Button, Card, ErrorNote } from './ui'
 import { useServer } from './hooks'
+
+/** Prepend http:// and the default port when the user types only an IP or hostname. */
+function normalizeServerUrl(raw: string, defaultPort: number): string {
+  let s = raw.trim()
+  if (!s) return ''
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    s = `http://${s}`
+  }
+  try {
+    const u = new URL(s)
+    if (!u.port && defaultPort > 0) {
+      u.port = String(defaultPort)
+    }
+    return u.toString().replace(/\/$/, '')
+  } catch {
+    return s
+  }
+}
 
 const PORT = { radarr: 7878, sonarr: 8989 }
 const when = (s: number) => new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
@@ -17,25 +36,37 @@ export function ServerStatus({ s }: { s: Server }) {
 
 /** Address and key of one of the user's own servers. */
 export function ServerForm({ s, busy, keyLabel, hint, port, onSave }: {
-  s: Server; busy: boolean; keyLabel: string; hint: string; port: number; onSave: (body: unknown) => Promise<boolean>
+  s: Server; busy: boolean; keyLabel: string; hint: ReactNode; port: number; onSave: (body: unknown) => Promise<boolean>
 }) {
+  const [urlDraft, setUrlDraft] = useState<string | null>(null)
+  const [key, setKey] = useState('')
+  const [showKey, setShowKey] = useState(false)
+  const url = urlDraft ?? s.url ?? ''
+
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const form = e.currentTarget
-    const f = new FormData(form)
-    onSave({ url: f.get('url'), key: f.get('key') || null }).then(ok => {
-      if (ok) (form.elements.namedItem('key') as HTMLInputElement).value = ''
+    const normalized = normalizeServerUrl(url, port)
+    setUrlDraft(normalized)
+    onSave({ url: normalized, key: key.trim() || null }).then(ok => {
+      if (ok) { setUrlDraft(null); setKey(''); setShowKey(false) }
     })
   }
   return (
     <form onSubmit={save} className="grid grid-cols-1 md:grid-cols-2 gap-3" autoComplete="off">
       <label className="flex flex-col gap-1"><span className="text-xs text-muted">Address</span>
-        <input name="url" required className="inp" defaultValue={s.url ?? ''} placeholder={`http://192.168.1.10:${port}`} /></label>
+        <input name="url" required className="inp" value={url} onChange={e => setUrlDraft(e.target.value)}
+          placeholder={`192.168.1.10 (adds http:// and :${port})`} autoComplete="off" /></label>
       <label className="flex flex-col gap-1"><span className="text-xs text-muted">{keyLabel}</span>
-        <input name="key" type="password" required={!s.key_set} className="inp" autoComplete="new-password"
-          placeholder={s.key_set ? 'Saved. Leave empty to keep it.' : ''} /></label>
+        <span className="flex gap-1.5">
+          <input name="key" type="text" required={!s.key_set} value={key} onChange={e => setKey(e.target.value)}
+            className={`inp flex-1 min-w-0 ${showKey ? '' : 'secret-masked'}`}
+            autoComplete="off" spellCheck={false} data-1p-ignore="true" data-lpignore="true"
+            placeholder={s.key_set ? 'Saved. Leave empty to keep it.' : ''} />
+          <Button title={showKey ? 'Hide key' : 'Show key'} aria-label={showKey ? 'Hide key' : 'Show key'}
+            onClick={() => setShowKey(v => !v)}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</Button>
+        </span></label>
       <SecretNote className="md:col-span-2" />
-      <p className="md:col-span-2 text-xs text-muted">{hint}</p>
+      <div className="md:col-span-2 text-xs text-muted">{hint}</div>
       <div className="md:col-span-2"><Button type="submit" kind="primary" disabled={busy}>Save</Button></div>
     </form>
   )

@@ -10,6 +10,16 @@ export type Media = {
   probe_error: string | null; subs_need_transcode: 'picture' | 'styled' | null
   reason: { kind: string; text: string | null } | null
   converted: { at: string | null; with: string | null; sign: string } | null
+  sampled?: boolean
+  sample_fps?: number | null
+  sample_est_seconds?: number | null
+}
+export type SamplerStatus = {
+  running: boolean
+  paused: boolean
+  mode: 'auto' | 'scan' | 'before_convert' | 'off'
+  current: { library_id: number; media_id: number; title: string; clip: number; clips: number } | null
+  libraries: { library_id: number; name: string; active_mode: 'all' | 'arrivals_only' | 'off'; total: number; sampled: number; pending: number }[]
 }
 export type MediaCounts = {
   all: number; eligible: number; dolby_vision: number; needs_review: number; skipped: number
@@ -47,7 +57,7 @@ export type Job = {
   title: string | null; series: string | null; season: number | null; episode: number | null
   resolution: string | null; video_codec: string | null
   content_verified: boolean; replacement_state?: string | null; checking?: boolean; checks_subtitles: number; asks_first: number
-  steps: { name: 'prepare' | 'subtitles' | 'convert' | 'verify' | 'save'; seconds: number; running: boolean }[]
+  steps: { name: 'prepare' | 'sample' | 'subtitles' | 'convert' | 'verify' | 'save'; seconds: number; running: boolean }[]
 }
 export type Library = {
   id: number; name: string; kind: 'movies' | 'tv' | 'other'; root_path: string; temp_path: string | null
@@ -89,7 +99,7 @@ export type SystemStatus = {
   updates: import('./releases').UpdateStatus
   secret_store: { secure: boolean; name: string | null }
   version: string; data_dir: string; service: boolean; can_open_files: boolean; workers_running: boolean; verified_hw_encoders: string[]
-  hw_tested_version?: string | null; hw_test_needed?: boolean; cpu_encoders?: Record<string, number>
+  hw_tested_version?: string | null; hw_test_needed?: boolean; hw_test_running?: boolean; cpu_encoders?: Record<string, number>
   paused: boolean; held: string | null; in_schedule: boolean
   ui_hash?: string | null
   counts?: { queue: number; review: number; subtitles: number }

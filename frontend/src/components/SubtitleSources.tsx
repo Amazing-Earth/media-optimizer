@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { ArrowDown, ArrowUp, Eye, EyeOff } from 'lucide-react'
+import { type FormEvent, type ReactNode, useState } from 'react'
 import { api, type SubtitleSource } from '../api'
 import MyLanguages from './MyLanguages'
 import SecretNote from './SecretNote'
@@ -21,12 +21,14 @@ export function SubtitleCredit() {
 }
 
 /** Where to look for subtitles, in which order, and the key for SubSource. */
-export default function SubtitleSources() {
+export default function SubtitleSources({ between }: { between?: ReactNode }) {
   const { data, error, refresh } = usePoll(() => api.get<SubtitleSource[]>('/api/subtitle-sources'), 10000)
   const { data: site, refresh: again } = usePoll(() => api.get<SubSource>(URL), 10000)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [key, setKey] = useState('')
+  const [showKey, setShowKey] = useState(false)
   const act = (p: Promise<unknown>, done = '') => {
     setBusy(true); setNote(null)
     return p.then(() => { setErr(null); setNote(done || null); return true }).catch(e => { setErr(String(e.message)); return false })
@@ -40,14 +42,16 @@ export default function SubtitleSources() {
   }
   const saveKey = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const form = e.currentTarget
-    act(api.put(URL, Object.fromEntries(new FormData(form))), 'Key saved.').then(ok => { if (ok) form.reset() })
+    act(api.put(URL, { key: key.trim() }), 'Key saved.').then(ok => {
+      if (ok) { setKey(''); setShowKey(false) }
+    })
   }
-  return <div id="subtitle-sources">
+  return <>
     <Card title="My subtitle languages" className="max-w-2xl text-sm mb-4">
       <MyLanguages />
       <p className="mt-2 text-xs text-muted">Only subtitles in these languages are compared with the speech, and the Subtitles page is about them. When a movie has more than 6 subtitle tracks, the Convert screen suggests keeping only these and the forced ones. The first language is used for searching. What a library downloads while converting is set on the Libraries page.</p>
     </Card>
+    {between}
     <Card title="Where to look for subtitles" className="max-w-2xl text-sm mb-4">
       <ErrorNote error={error ?? err} />
       <p className="text-muted mb-3">Used by Find subtitles on a movie, from top to bottom. Sites that are ready can also be used while converting.</p>
@@ -72,7 +76,13 @@ export default function SubtitleSources() {
         {site.error ?? (site.refused ? 'SubSource refused this key. Enter it again.' : site.ready ? note ?? 'A key is saved.' : 'Not set up.')}</p>
       <form onSubmit={saveKey} className="flex flex-wrap items-end gap-2" autoComplete="off">
         <label className="flex flex-col gap-1 flex-1 min-w-48"><span className="text-xs text-muted">API key</span>
-          <input name="key" type="password" required className="inp" autoComplete="new-password" /></label>
+          <span className="flex gap-1.5">
+            <input name="key" type="text" required value={key} onChange={e => setKey(e.target.value)}
+              className={`inp flex-1 min-w-0 ${showKey ? '' : 'secret-masked'}`}
+              autoComplete="off" spellCheck={false} data-1p-ignore="true" data-lpignore="true" />
+            <Button title={showKey ? 'Hide key' : 'Show key'} aria-label={showKey ? 'Hide key' : 'Show key'}
+              onClick={() => setShowKey(v => !v)}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</Button>
+          </span></label>
         <Button type="submit" kind="primary" disabled={busy}>Save key</Button>
         {site.key_set && <Button disabled={busy} title="Makes one small search with your key" onClick={() => act(api.post(`${URL}/check`), 'The key works.')}>Check key</Button>}
         {site.key_set && <Button kind="danger" disabled={busy} onClick={() => act(api.del(URL))}>Remove key</Button>}
@@ -80,5 +90,5 @@ export default function SubtitleSources() {
       <SecretNote className="mt-2" />
       <p className="mt-2 text-xs text-muted">A free key allows 7,200 requests a day; the site does not count downloads separately.</p>
     </Card>}
-  </div>
+  </>
 }

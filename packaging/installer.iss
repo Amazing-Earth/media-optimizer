@@ -247,7 +247,7 @@ begin
     exit;
   App := ExpandConstant('{app}\{#Exe}');
   if WizardIsTaskSelected('engines') then begin
-    WizardForm.StatusLabel.Caption := 'Setting up HandBrakeCLI, FFmpeg and MKVToolNix...';
+    WizardForm.StatusLabel.Caption := 'Setting up HandBrakeCLI, FFmpeg and MKVToolNix — please wait, this can take up to a minute depending on your system...';
     if RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\setup-engines.ps1') +
         '" -ToolsDir "' + ExpandConstant('{app}\tools') + '"') <> 0 then
       SuppressibleMsgBox('HandBrakeCLI or FFmpeg could not be set up. The app starts, but cannot convert until they are installed. The Status page shows what is missing.',

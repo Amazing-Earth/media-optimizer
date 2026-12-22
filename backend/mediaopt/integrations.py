@@ -96,7 +96,7 @@ class Integrations:
     def save(self, app: str, url: str, key: str | None) -> None:
         url = clean_url(url)
         if not key and (url != self.config(app)["url"] or not self.key(app)):
-            raise ServiceError("enter the key too")  # a saved key is never sent to a new address
+            raise ServiceError("Changing the server address requires re-entering the key for security")
         if key:
             secrets.set_secret(NAMES[app], "api-key", key)
         self._update(app, url=url, version=None, last_ok=None, last_error=None)

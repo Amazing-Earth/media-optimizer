@@ -10,7 +10,7 @@
   <a href="https://github.com/Amazing-Earth"><img src="https://img.shields.io/badge/By-Amazing--Earth-F59E0B?style=for-the-badge&labelColor=0b0f19" alt="By Amazing-Earth" /></a>
   <img src="https://img.shields.io/badge/Windows-11-22D3EE?style=for-the-badge&labelColor=0b0f19" alt="Windows 11" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-GPL--3.0-8B5CF6?style=for-the-badge&labelColor=0b0f19" alt="Licence: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/Status-0.1.7.15-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.15" />
+  <img src="https://img.shields.io/badge/Status-0.1.7.18-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.18" />
 </p>
 
 **Make your movie and TV library smaller, without losing Dolby Vision, HDR10+ or your originals.**

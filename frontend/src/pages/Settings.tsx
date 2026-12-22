@@ -44,12 +44,15 @@ export default function Settings() {
       <RunCard />
       <h2 className="text-base font-semibold mb-3">Processing</h2>
       <ProcessingCards />
-      <h2 className="text-base font-semibold mb-3">Integrations</h2>
-      <ArrCard app="radarr" />
-      <ArrCard app="sonarr" />
-      <MediaServerCard app="plex" />
-      <MediaServerCard app="jellyfin" />
-      <SubtitleSources />
+      <section className="border-t border-line pt-6 mt-6 max-w-2xl">
+        <h2 className="text-base font-semibold mb-3">Integrations</h2>
+        <ArrCard app="radarr" />
+        <ArrCard app="sonarr" />
+        <MediaServerCard app="jellyfin" />
+      </section>
+      <section id="subtitle-sources" className="border-t border-line pt-6 mt-6 max-w-2xl">
+        <h2 className="text-base font-semibold mb-3">Subtitles</h2>
+        <SubtitleSources between={<MediaServerCard app="plex" />} />
       {data && <Card title="OpenSubtitles" className="max-w-2xl text-sm">
         <p className="text-muted mb-3">Finds missing subtitles, and keeps one only if it matches the speech. Turn it on for each library on the Libraries page. <SubtitleCredit /></p>
         <p className={`mb-3 ${state(data)[0]}`} role="status">{state(data)[1]}</p>
@@ -73,6 +76,7 @@ export default function Settings() {
             {Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
           </select></label>
       </Card>}
+      </section>
     </Page>
   )
 }

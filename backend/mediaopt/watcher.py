@@ -73,8 +73,9 @@ class _Handler(FileSystemEventHandler):
 
 
 class Watcher:
-    def __init__(self, db: Database, scanner: Scanner, clock: Callable[[], float] = time.monotonic):
-        self.db, self.scanner, self._clock = db, scanner, clock
+    def __init__(self, db: Database, scanner: Scanner, clock: Callable[[], float] = time.monotonic,
+                 sampler=None):
+        self.db, self.scanner, self._clock, self.sampler = db, scanner, clock, sampler
         self._pending: dict[str, _Pending] = {}
         self._next_scan: dict[int, float] = {}
         self._watches: dict[int, tuple[str, object | None]] = {}
@@ -243,6 +244,27 @@ class Watcher:
         name = os.path.basename(media["path"])
         if converted.describe(media, converted.suffix(self.db)):
             return  # made by this app
+        if self.sampler is not None:
+            from .engines import handbrake
+            mode = self.sampler._mode()
+            needs_sample = (
+                mode in ("auto", "scan")
+                and (media.get("duration_s") or 0) >= handbrake.SAMPLE_MIN_DURATION_S
+                and media.get("sample_profile") != lib["profile"]
+                and media.get("size_bytes", 0) >= lib["min_size_bytes"]
+                and not media.get("probe_error")
+            )
+            if needs_sample:
+                if lib["auto_optimize"]:
+                    try:
+                        self.sampler.sample_one(media["id"], respect_yield=False)
+                    except Exception as e:
+                        self.db.event("warning", "sampler", f"Could not sample new file {name}: {e}"[:500])
+                    refreshed = self.db.one("SELECT * FROM media_files WHERE id=?", (media["id"],))
+                    if refreshed:
+                        media = refreshed
+                else:
+                    self.sampler.wake(media["id"])
         status = media["status"].replace("_", " ")
         if not lib["auto_optimize"]:
             self.db.event("info", "watcher", f"New file: {name} ({status})")

@@ -1,7 +1,7 @@
 import { FolderPlus, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, type Library, type SystemStatus } from '../api'
+import { api, type Library, type Profile, type SystemStatus } from '../api'
 import FolderPicker, { type Kind, type PickedFolder } from './FolderPicker'
 import { LanguagePicker } from './MyLanguages'
 import { Button } from './ui'
@@ -25,6 +25,12 @@ export default function Welcome() {
   const [found, setFound] = useState<PickedFolder[]>([])
   const [browse, setBrowse] = useState(false)
   const [mode, setMode] = useState('manual_approval')
+  const [profile, setProfile] = useState('balanced')
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [hardware, setHardware] = useState('auto')
+  const [watch, setWatch] = useState(true)
+  const [subtitleTracks, setSubtitleTracks] = useState<'keep' | 'languages' | 'text'>('keep')
+  const [syncSubs, setSyncSubs] = useState(true)
   const [languages, setLanguages] = useState(['eng'])
   const [gpus, setGpus] = useState(false)
   const [test, setTest] = useState(true)
@@ -34,8 +40,9 @@ export default function Welcome() {
 
   const show = async () => {
     if (ref.current?.open) return
-    setStep(1); setList([]); setAdded(0); setMode('manual_approval'); setBrowse(false)
+    setStep(1); setList([]); setAdded(0); setMode('manual_approval'); setProfile('balanced'); setHardware('auto'); setWatch(true); setSubtitleTracks('keep'); setSyncSubs(true); setBrowse(false)
     ref.current?.showModal()
+    api.get<Profile[]>('/api/profiles').then(setProfiles).catch(() => {})
     api.get<{ subtitle_languages: string[] }>('/api/settings').then(s => setLanguages(s.subtitle_languages)).catch(() => {})
     api.get<SystemStatus>('/api/system/status').then(s => setGpus(!!s.engines.handbrake.path && !!s.engines.ffmpeg.path && !s.hw_tested_version)).catch(() => {})
     api.post<PickedFolder[]>('/api/folders/suggestions').then(f => { setFound(f); if (!f.length) setBrowse(true) }).catch(() => setBrowse(true))
@@ -57,7 +64,10 @@ export default function Welcome() {
     await api.put('/api/settings/subtitle_languages', { value: languages }).catch(() => {})  // before the libraries, which start with it
     for (const c of list) {
       try {
-        const lib = await api.post<Library>('/api/libraries', { name: c.name, kind: c.kind, root_path: c.path, protection_mode: mode })
+        const lib = await api.post<Library>('/api/libraries', {
+          name: c.name, kind: c.kind, root_path: c.path, protection_mode: mode,
+          profile, hardware, watch, subtitle_tracks: subtitleTracks, add_synced_subtitles: syncSubs,
+        })
         await api.post(`/api/libraries/${lib.id}/scan`)
         setAdded(n => n + 1)
       } catch (e) { failed.push({ ...c, error: String((e as Error).message) }) }
@@ -107,9 +117,45 @@ export default function Welcome() {
               {PROTECTION.map(([key, label, hint]) => <label key={key} className={`flex items-start gap-3 rounded-lg border p-2.5 cursor-pointer ${mode === key ? 'border-accent/60 bg-accent/5' : 'border-transparent hover:bg-panel2'}`}>
                 <input type="radio" name="mode" className="mt-1" checked={mode === key} onChange={() => setMode(key)} />
                 <span><span className="font-medium">{label}</span><span className="block text-xs text-muted">{hint}</span></span></label>)}</fieldset>
-            <div className="border-t border-line pt-3 px-2.5"><p className="font-medium">Which languages do you want subtitles in?</p>
-              <p className="mb-2 text-xs text-muted">Movies can come with dozens of subtitle tracks. The app checks only these, and suggests leaving out the rest.</p>
-              <LanguagePicker value={languages} onChange={setLanguages} /></div>
+            <div className="border-t border-line pt-3 px-2.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1"><span className="font-medium">Quality profile</span>
+                <select className="inp" value={profile} onChange={e => setProfile(e.target.value)}>
+                  {(profiles.length ? profiles : [{ key: 'balanced', name: 'Balanced', description: '' }]).map(p => (
+                    <option key={p.key} value={p.key}>{p.name}</option>
+                  ))}
+                </select>
+                {profiles.find(p => p.key === profile)?.description && (
+                  <span className="text-xs text-muted">{profiles.find(p => p.key === profile)?.description}</span>
+                )}
+              </label>
+              <label className="flex flex-col gap-1"><span className="font-medium">Hardware</span>
+                <select className="inp" value={hardware} onChange={e => setHardware(e.target.value)}>
+                  <option value="auto">Automatic (graphics card if verified)</option>
+                  <option value="gpu">Graphics card</option>
+                  <option value="cpu">Processor</option>
+                </select>
+              </label>
+              <label className="sm:col-span-2 flex items-center gap-2">
+                <input type="checkbox" checked={watch} onChange={e => setWatch(e.target.checked)} />
+                <span>Watch these folders for new movies &amp; shows</span>
+              </label>
+            </div>
+            <div className="border-t border-line pt-3 px-2.5 space-y-2.5">
+              <div><p className="font-medium">Which languages do you want subtitles in?</p>
+                <p className="mb-2 text-xs text-muted">Movies can come with dozens of subtitle tracks. The app checks only these, and suggests leaving out the rest.</p>
+                <LanguagePicker value={languages} onChange={setLanguages} /></div>
+              <label className="flex flex-col gap-1 max-w-sm"><span className="font-medium">Subtitle tracks in converted files</span>
+                <select className="inp" value={subtitleTracks} onChange={e => setSubtitleTracks(e.target.value as 'keep' | 'languages' | 'text')}>
+                  <option value="keep">Keep all existing tracks</option>
+                  <option value="languages">Keep my languages only (plus forced)</option>
+                  <option value="text">Remove picture subtitles, keep text ones</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={syncSubs} onChange={e => setSyncSubs(e.target.checked)} />
+                <span>Add synced subtitle tracks during conversion</span>
+              </label>
+            </div>
             {gpus && <label className="flex items-start gap-3 border-t border-line pt-3 px-2.5"><input type="checkbox" className="mt-1" checked={test} onChange={e => setTest(e.target.checked)} />
               <span><span className="font-medium">Test my GPU &amp; CPU encoders now</span><span className="block text-xs text-muted">Checks your graphics card and processor encoders (plus 4K split-frame and CUDA verification) using made-up clips. Takes about a minute.</span></span></label>}
           </>}

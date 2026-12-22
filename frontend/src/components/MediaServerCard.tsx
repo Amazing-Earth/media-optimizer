@@ -1,12 +1,28 @@
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, type ReactNode, useState } from 'react'
 import { api, type ArrFolder } from '../api'
 import { ServerForm, ServerStatus } from './ArrCard'
 import { Button, Card, ErrorNote } from './ui'
 import { useServer } from './hooks'
 
-const INFO = {
-  plex: { port: 32400, key: 'Plex token', hint: 'Plex Support explains how to find it under "Finding an authentication token / X-Plex-Token".' },
-  jellyfin: { port: 8096, key: 'API key', hint: 'In Jellyfin: Dashboard, API Keys.' },
+const PLEX_TOKEN_URL = 'https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/'
+
+const INFO: Record<'plex' | 'jellyfin', { port: number; key: string; hint: ReactNode }> = {
+  plex: {
+    port: 32400,
+    key: 'Plex token',
+    hint: (
+      <div className="space-y-1.5">
+        <p>How to find your <a href={PLEX_TOKEN_URL} target="_blank" rel="noreferrer" className="text-accent underline">X-Plex-Token (Plex Support guide)</a>:</p>
+        <ol className="list-decimal ml-5 space-y-0.5">
+          <li>Open any movie or episode in Plex Web (<a href="https://app.plex.tv" target="_blank" rel="noreferrer" className="text-accent underline">app.plex.tv</a>).</li>
+          <li>Click <b>… (More) → Get Info → View XML</b> (bottom-left).</li>
+          <li>Copy the value at the very end of the new tab’s address bar after <code>X-Plex-Token=</code>.</li>
+          <li>Enter your Plex server’s local LAN IP (e.g. <code>192.168.2.10</code> — <code>http://</code> and <code>:32400</code> are added automatically). If your server runs a VPN, Plex Remote Access may show a <code>10.x.x.x</code> VPN address instead of your local IP.</li>
+        </ol>
+      </div>
+    ),
+  },
+  jellyfin: { port: 8096, key: 'API key', hint: 'In Jellyfin: Dashboard, API Keys. Typing just the IP adds http:// and :8096 automatically.' },
 }
 
 export default function MediaServerCard({ app }: { app: 'plex' | 'jellyfin' }) {
@@ -28,7 +44,7 @@ export default function MediaServerCard({ app }: { app: 'plex' | 'jellyfin' }) {
         <Button disabled={busy} onClick={() => act(api.post(`${url}/test`))}>Test connection</Button>
         <Button kind="danger" disabled={busy} onClick={() => { if (confirm(`Remove the connection to ${s.name}?`)) act(api.del(url).then(() => setFolders(null))) }}>Remove</Button>
       </div>}
-      <ServerForm key={s.url ?? ''} s={s} busy={busy} port={INFO[app].port} keyLabel={INFO[app].key} hint={INFO[app].hint}
+      <ServerForm s={s} busy={busy} port={INFO[app].port} keyLabel={INFO[app].key} hint={INFO[app].hint}
         onSave={body => act(api.put(url, body))} />
       {ready && <div className="mt-4 pt-4 border-t border-line">
         <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Folders</h3>

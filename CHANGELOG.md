@@ -1,9 +1,12 @@
 # Media Optimizer change log
 
-**Upgrading from 0.1.7.1 or later?** Install [0.1.7.15](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.15) directly. This release includes all the changes from 0.1.7.12, 0.1.7.13 and 0.1.7.14. The entries below describe each version at the time it was built.
+**Upgrading from 0.1.7.1 or later?** Install [0.1.7.18](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.18) directly. This release includes all the changes from 0.1.7.16 and 0.1.7.17. The entries below describe each version at the time it was built.
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.18 | Expanded setup wizard, clearer Settings (Plex & Subtitles grouped), auto-http:// URLs, accurate sample speed |
+| 0.1.7.17 | Background 2×10s sample testing on library load & new arrivals with convert-time estimates |
+| 0.1.7.16 | Fixed size estimator for already-compressed files and added pre-encode 3-clip sample check |
 | 0.1.7.15 | Official PSF-signed embeddable Python runtime (removes PyInstaller) and Explorer focus fix |
 | 0.1.7.14 | NVDEC GPU decoding for Dolby Vision Profile 7 remuxes |
 | 0.1.7.13 | Post-update GPU & CPU encoder test prompt and processor encoder benchmarking |
@@ -20,12 +23,34 @@
 | 0.1.7.2 | Match mapped drives to network shares in connected apps |
 | 0.1.7.1 | Subtitle choices, progress indicators and Batch Convert details |
 
-### Before installing 0.1.7.15
+### Before installing 0.1.7.18
 
 1. Finish active jobs and check **History** for unfinished replacements. Keep the original, backup, staged file and recovery journal until the outcome is clear.
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.18 · Windows release · 21 December 2026
+
+* **Expanded first-run setup wizard (`Welcome.tsx`):** Added **Quality profile**, **Hardware**, **Watch folders for new movies & shows** *(on by default)*, **Subtitle tracks**, and **Add synced subtitle tracks during conversion** directly in setup so new libraries start with your real preferences right away.
+* **Fixed fresh-install encoder-test popup race (`api/app.py`):** Added `hw_test_running` and suppressed `hw_test_needed` while a hardware test is already running so `"Updated — Test your encoders"` never pops up over the Welcome wizard's initial benchmark.
+* **Installer pause clarity (`packaging/installer.iss`):** Updated the engine-setup status message to note that installing HandBrakeCLI, FFmpeg, and MKVToolNix can take up to a minute depending on your system.
+* **Accurate background sample speeds & waiting for GPU test (`sampler.py`, `MediaTable.tsx`):** Background sampling now waits for any active hardware benchmark to finish first, reads HandBrake's live stdout encoding `fps` (excluding startup and network-seek overhead) so `~Xm` convert-time estimates stay accurate, and renders `Sampled · ~Xm` cleanly on its own line underneath the savings size.
+* **Reorganized Settings into Processing, Integrations, and Subtitles (`Settings.tsx`, `SubtitleSources.tsx`, `MediaServerCard.tsx`, `ArrCard.tsx`):** Added clear section dividers and moved **Jellyfin** up under **Integrations** and **Plex** down into **Subtitles** (with a clickable Plex Support link, exact **Get Info → View XML → `X-Plex-Token=`** instructions, and VPN `10.x.x.x` note) so clicking **Settings** from the Subtitles page lands right on everything you need.
+* **Easier server address & token inputs (`ArrCard.tsx`, `SubtitleSources.tsx`, `integrations.py`):** Typing just an IP or hostname automatically adds `http://` and the app's default port (`:32400`, `:8096`, `:7878`, `:8989`). Masked API key and Plex token inputs now use a non-password-manager masked field with a show/hide eye button (stopping Google Password Manager popups), keep your typed token on failed saves, and show a clearer message when changing an address requires re-entering the key.
+
+## 0.1.7.17 · Local Windows build · 21 December 2026
+
+* **Background 2×10s sample testing on library load & new arrivals (`sampler.py`, `db.py` migration #15):** Automatically encodes two 10-second clips at 25% and 70% into each video in the background (at below-normal priority, yielding whenever a conversion runs or someone is streaming), caching both the predicted output size and measured encoding speed (`sample_fps` → estimated conversion time) per file and profile.
+* **Hardware-aware across all systems:** Under **Automatic** *(default)*, libraries using a verified GPU encoder (NVIDIA NVENC, Intel QSV, AMD VCE) bulk-sample in the background and start conversions immediately with no redundant test sample. Processor-only libraries sample individual new arrivals in the background and otherwise test right before converting so scans stay light.
+* **Live sampling UI & smarter new-file watching:** **Movies** and **TV Shows** show **Sampled · ~Xm** estimates, live progress banners with Pause/Resume, and **Already compressed** badges right in the library list. **Libraries** cards show per-library sampling progress, and **Watch this folder for new files** now defaults to checked for new libraries.
+* **4-mode Size & speed sample check setting (`ProcessingCards.tsx`):** Choose **Automatic**, **Always on library load & new files**, **Before converting only**, or **Off** under **Settings → Processing**.
+
+## 0.1.7.16 · Local Windows build · 21 December 2026
+
+* **Fixed static size estimator (`rules.py`):** Removed the forced 10% reduction cap on already-efficient HEVC/AV1/VP9 sources so already-compressed files no longer promise fake savings before conversion. HEVC-to-HEVC re-encodes now include a 20% re-encode margin over the profile target bitrate, and HEVC-to-H.264 uses `max(profile_bps, src_video_bps * 1.25)`. Existing libraries refresh their estimates automatically on first startup.
+* **Pre-encode 3-clip sample size check:** Before spending time on subtitle sync and a full conversion (for videos 3 minutes or longer when enabled), Media Optimizer encodes three 10-second sample clips at 20%, 50%, and 80% through the video to predict the real output size. If the predicted output would save less than 5% (or grow), the job ends cleanly as **Already compressed** (`skipped`, not **Failed**), keeps the original untouched, updates the library estimate, and offers **Convert anyway** in History to bypass the sample check if you still want to convert.
+* **Settings toggle:** Added **Size check before converting** under **Settings → Processing** (`sample_check`: Automatic / Off, default Automatic).
 
 ## 0.1.7.15 · Windows release · 21 December 2026
 

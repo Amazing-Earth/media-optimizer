@@ -51,6 +51,7 @@ class Scanner:
         self._lock = threading.Lock()
         self.processing: set[int] = set()
         self._listing = threading.local()  # last folder listed by each scan thread
+        self.on_scanned = lambda media_id=None: None
 
     # ---- control -------------------------------------------------------
     def start(self, library_id: int) -> bool:
@@ -130,6 +131,7 @@ class Scanner:
             st.running = False
             st.current = None
             st.finished = time.time()
+            self.on_scanned(None)
         return st
 
     def scan_file(self, lib: dict, path: str) -> dict | None:
@@ -162,7 +164,10 @@ class Scanner:
                         " AND probe_error IS NOT NULL", (path,))
         profile = profiles.get(lib["profile"], self.db)
         self._process(lib, profile, path, ScanState(lib["id"]), arrived=True, settled=True)
-        return self.db.one("SELECT * FROM media_files WHERE " + _PATH_LOOKUP, (path,))
+        row = self.db.one("SELECT * FROM media_files WHERE " + _PATH_LOOKUP, (path,))
+        if row:
+            self.on_scanned(row["id"])
+        return row
 
     def _walk(self, root: str, ignore: list[str], own_folders: list[str]):
         root_real = paths.resolve(root)
@@ -255,6 +260,7 @@ class Scanner:
             sets = ", ".join(f"{c}=?" for c in cols)
             self.db.execute(
                 f"UPDATE media_files SET {sets}, missing=0, optimized_profile=NULL, "
+                f"sample_profile=NULL, sample_size_bytes=NULL, sample_fps=NULL, sample_at=NULL, sample_error=NULL, "
                 f"scanned_at=datetime('now'), updated_at=datetime('now') WHERE id=?",
                 [row[c] for c in cols] + [existing["id"]],
             )
@@ -282,7 +288,35 @@ class Scanner:
         self.db.execute("UPDATE media_files SET converted_copy=? WHERE id=?", (int(found), media_id))
 
     def _apply_rules(self, media_id: int, lib: dict, profile: dict) -> None:
+        from .engines import handbrake
         media = self.db.one("SELECT * FROM media_files WHERE id=?", (media_id,))
+        if media["sample_profile"] == profile["key"] and media["sample_size_bytes"] is not None:
+            est = media["sample_size_bytes"]
+            d = rules.evaluate(media, lib, profile, converted.suffix(self.db))
+            if d.status == "review_required" or d.kind in (
+                    "no_convert", "converted", "small_file", "unreadable", "dolby_vision", "profile"):
+                status = d.status if d.status != "review_required" else "needs_review"
+            elif est >= media["size_bytes"] * (1 - handbrake.SAMPLE_MIN_SAVINGS_RATIO):
+                status = "skipped"
+            else:
+                status = "eligible"
+            self.db.execute(
+                "UPDATE media_files SET status=?, est_size_bytes=? WHERE id=? AND status NOT IN "
+                "('queued','preparing','converting','verifying','review_required','replacing','completed')",
+                (status, est, media_id),
+            )
+            return
+        skip_job = self.db.one(
+            "SELECT 1 FROM jobs WHERE media_id=? AND profile=? AND source_size=? "
+            "AND source_mtime_ns=? AND status='skipped' LIMIT 1",
+            (media_id, profile["key"], media["size_bytes"], media["mtime_ns"]))
+        if skip_job:
+            self.db.execute(
+                "UPDATE media_files SET status='skipped' WHERE id=? AND status NOT IN "
+                "('queued','preparing','converting','verifying','review_required','replacing','completed')",
+                (media_id,),
+            )
+            return
         d = rules.evaluate(media, lib, profile, converted.suffix(self.db))
         self.db.execute(
             "UPDATE media_files SET status=?, est_size_bytes=? WHERE id=? AND status NOT IN "

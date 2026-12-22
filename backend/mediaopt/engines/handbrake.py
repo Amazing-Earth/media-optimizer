@@ -133,7 +133,34 @@ SPLIT_MODES = ("auto", "off")
 SPLIT_CLEARLY_FASTER = 1.10
 SPLIT_MAX_SIZE_RATIO = 1.10
 SPLIT_TEST_SECONDS = 10
+SAMPLE_MODES = ("auto", "scan", "before_convert", "off")
+SAMPLE_MIN_DURATION_S = 180
+SAMPLE_POSITIONS = (0.25, 0.70)
+SAMPLE_CLIP_SECONDS = 10
+SAMPLE_MIN_SAVINGS_RATIO = 0.05  # skip if predicted output saves less than 5% (or is larger)
 _SPEED = re.compile(r"average encoding speed for job is ([\d.]+) fps")
+
+
+def parse_average_fps(stderr_text: str) -> float | None:
+    """Return HandBrake's reported average encoding fps, or None if missing/zero."""
+    m = _SPEED.search(stderr_text or "")
+    if not m:
+        return None
+    fps = float(m.group(1))
+    return fps if fps > 0 else None
+
+
+def sample_positions(duration_s: float) -> list[int]:
+    """Start offsets (seconds) for representative sample clips inside a video."""
+    dur = float(duration_s or 0)
+    clip_s = SAMPLE_CLIP_SECONDS
+    max_start = max(0, int(dur) - clip_s)
+    out: list[int] = []
+    for frac in SAMPLE_POSITIONS:
+        pos = min(max(0, int(dur * frac) - clip_s // 2), max_start)
+        if pos not in out:
+            out.append(pos)
+    return out
 
 
 def decoder_for(encoder: str, verified_hw: list[str]) -> str | None:
@@ -292,9 +319,21 @@ def measure_split_encode(exe: str, encoder: str, sample: str, frames: int, workd
         split_out.unlink(missing_ok=True)
 
 
+def predict_size_from_samples(samples: list[tuple[int, float]], total_duration_s: float) -> int | None:
+    """Scale measured sample clips (size_bytes, duration_s) to the full movie duration."""
+    if not total_duration_s or total_duration_s <= 0:
+        return None
+    valid = [(size, dur) for size, dur in samples if size > 0 and dur > 0]
+    if not valid:
+        return None
+    total_bytes = sum(size for size, _ in valid)
+    total_sample_s = sum(dur for _, dur in valid)
+    return int(round((total_bytes / total_sample_s) * total_duration_s))
+
+
 def build_command(exe: str, source: str, output: str, profile: dict, encoder: str,
                   info: MediaInfo | None = None, decoder: str | None = None, dynamic_hdr: bool = True,
-                  split_encode: bool = False) -> list[str]:
+                  split_encode: bool = False, sample: tuple[int, int] | None = None) -> list[str]:
     """Translate one of our profiles into HandBrakeCLI arguments.
 
     Defaults preserve all audio (passthrough where possible), all subtitles and
@@ -331,7 +370,10 @@ def build_command(exe: str, source: str, output: str, profile: dict, encoder: st
         cmd += ["-x", "split_encode_mode=forced"]
     # Audio: keep every track; passthrough lossless/surround, fall back to the profile codec.
     cmd += _track_arguments(profile, info) if selective else ["--all-audio", "--aencoder", "copy"]
-    cmd += _subtitle_arguments(profile, info) if pick_subtitles else ["--all-subtitles"]
+    if sample is not None:
+        cmd += ["--subtitle", "none"]
+    else:
+        cmd += _subtitle_arguments(profile, info) if pick_subtitles else ["--all-subtitles"]
     # MKV can carry multichannel PCM or FLAC losslessly. Do not implicitly downmix 7.1 to AC3.
     mkv = profile.get("container", "av_mkv") == "av_mkv"
     fallback = profile.get("audio_fallback", "ac3")
@@ -347,7 +389,10 @@ def build_command(exe: str, source: str, output: str, profile: dict, encoder: st
     # Pass source track names through. Not --aname/--subname: those split on commas, so a comma in one
     # title shifts every later name. Automatic naming would label an unnamed 5.1 track "Stereo".
     cmd += ["--keep-aname", "--keep-subname", "--automatic-naming-behaviour", "off"]
-    if profile.get("keep_chapters", True):
+    if sample is not None:
+        start_s, duration_s = sample
+        cmd += ["--start-at", f"seconds:{int(start_s)}", "--stop-at", f"seconds:{int(duration_s)}"]
+    elif profile.get("keep_chapters", True):
         cmd += ["--markers"]
     return cmd
 

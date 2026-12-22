@@ -17,6 +17,8 @@ export const MEANING: Record<string, { label: string; help: string }> = {
   failed: { label: 'Failed', help: 'Check History for the failure and the location of any recovery files before retrying.' },
   discovered: { label: 'Not checked yet', help: 'Scan the library to check this video.' },
   cancelled: { label: 'Cancelled', help: 'This conversion was cancelled and the original was not changed.' },
+  skipped: { label: 'Already compressed', help: 'Skipped because a quick sample showed it would not save enough space. Your original file was kept untouched.' },
+  already_compressed: { label: 'Already compressed', help: 'A quick sample showed this video would not save enough space with this profile. Your original file was kept untouched. Tick it and press Convert to try another profile.' },
 }
 for (const s of ['preparing', 'verifying', 'replacing']) MEANING[s] = MEANING.converting
 MEANING.completed = MEANING.converted

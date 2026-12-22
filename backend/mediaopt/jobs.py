@@ -13,7 +13,7 @@ from .subtitles import my_languages
 
 ACTIVE = ("queued", "preparing", "converting", "verifying", "review_required", "replacing")
 RUNNING = ("preparing", "converting", "verifying", "replacing")
-FINAL = ("completed", "failed", "cancelled", "rejected")
+FINAL = ("completed", "failed", "cancelled", "rejected", "skipped")
 
 
 class QueueError(ValueError):
@@ -22,7 +22,8 @@ class QueueError(ValueError):
 
 def enqueue(db: Database, media_ids: list[int], profile: str | None = None, priority: int = 0,
             hardware: str | None = None, again: bool = True, codec: str | None = None,
-            check_subtitles: bool | None = None, subtitle_tracks: dict | None = None) -> dict:
+            check_subtitles: bool | None = None, subtitle_tracks: dict | None = None,
+            skip_sample: bool = False) -> dict:
     """``codec``: convert to this video format instead of the profile's own.
     ``again``: also queue files that were already converted. Otherwise they are returned under ``converted``.
     ``check_subtitles``: compare and look for text subtitles while converting; None follows the library.
@@ -62,9 +63,9 @@ def enqueue(db: Database, media_ids: list[int], profile: str | None = None, prio
             try:
                 cur = db.execute(
                     "INSERT INTO jobs(media_id, profile, status, priority, position, hardware, source_size, "
-                    "source_mtime_ns, check_subtitles, subtitle_tracks) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "source_mtime_ns, check_subtitles, subtitle_tracks, skip_sample) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (mid, prof, "queued", priority, pos, hardware or m["lib_hw"], m["size_bytes"], m["mtime_ns"],
-                     check_subtitles, json.dumps(choice) if choice else None),
+                     check_subtitles, json.dumps(choice) if choice else None, int(bool(skip_sample))),
                 )
             except sqlite3.IntegrityError:
                 skipped.append({"media_id": mid, "reason": "already queued"})
@@ -195,13 +196,14 @@ def move(db: Database, job_id: int, before_job_id: int | None) -> None:
 
 def retry(db: Database, job_id: int) -> None:
     j = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
-    if not j or j["status"] not in ("failed", "cancelled", "rejected"):
-        raise QueueError("only failed, cancelled or rejected jobs can be retried")
+    if not j or j["status"] not in ("failed", "cancelled", "rejected", "skipped"):
+        raise QueueError("only failed, cancelled, rejected or skipped jobs can be retried")
     if profiles.name_of(j["profile"], db) == "deleted profile":
         raise QueueError("the profile of this job was deleted; add the video to the queue again")
     enq = enqueue(db, [j["media_id"]], j["profile"], j["priority"], j["hardware"],
                   check_subtitles=j["check_subtitles"],
-                  subtitle_tracks=json.loads(j["subtitle_tracks"]) if j["subtitle_tracks"] else None)
+                  subtitle_tracks=json.loads(j["subtitle_tracks"]) if j["subtitle_tracks"] else None,
+                  skip_sample=(j["status"] == "skipped" or bool(j.get("skip_sample"))))
     if not enq["added"]:
         raise QueueError(enq["skipped"][0]["reason"] if enq["skipped"] else "could not retry")
 

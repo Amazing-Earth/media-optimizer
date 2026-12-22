@@ -226,6 +226,18 @@ MIGRATIONS: list[str] = [
     ALTER TABLE jobs ADD COLUMN replacement_state TEXT;
     ALTER TABLE jobs ADD COLUMN recovered_bytes INTEGER;
     """,
+    # 14: allow retrying a sample-skipped job without re-running the sample check
+    """
+    ALTER TABLE jobs ADD COLUMN skip_sample INTEGER NOT NULL DEFAULT 0;
+    """,
+    # 15: cache library-load and new-arrival sample test results per file and profile
+    """
+    ALTER TABLE media_files ADD COLUMN sample_profile TEXT;
+    ALTER TABLE media_files ADD COLUMN sample_size_bytes INTEGER;
+    ALTER TABLE media_files ADD COLUMN sample_fps REAL;
+    ALTER TABLE media_files ADD COLUMN sample_at TEXT;
+    ALTER TABLE media_files ADD COLUMN sample_error TEXT;
+    """,
 ]
 
 

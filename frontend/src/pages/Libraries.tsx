@@ -1,7 +1,7 @@
 import { ArrowUp, FolderPlus, Pause, Pencil, Play, RefreshCw, Trash2, X } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { api, bytes, type Library, type Profile, type SystemStatus } from '../api'
+import { api, bytes, type Library, type Profile, type SamplerStatus, type SystemStatus } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
 import FolderPicker from '../components/FolderPicker'
 import { Bar, Button, Card, Empty, ErrorNote, Page } from '../components/ui'
@@ -141,6 +141,7 @@ function EditLibraryDialog({
 export default function Libraries() {
   const { data: libs, error, refresh } = usePoll(() => api.get<Library[]>('/api/libraries'), 5000)
   const { data: scans } = usePoll(() => api.get<Scan[]>('/api/scans'), 1500)
+  const { data: sampler } = usePoll(() => api.get<SamplerStatus>('/api/sampler/status'), 3000)
   const { data: profiles } = usePoll(() => api.get<Profile[]>('/api/profiles'), 0)
   const { data: languages } = usePoll(() => api.get<{ code: string; name: string }[]>('/api/subtitle-languages'), 0)
   const langName = (c: string) => languages?.find(x => x.code === c)?.name ?? c
@@ -195,7 +196,7 @@ export default function Libraries() {
             <Field label="Original file protection"><select name="protection_mode" defaultValue="manual_approval" className="inp">
               {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             <Field label="Minimum file size (GB)"><input name="min_size_gb" type="number" step="0.1" defaultValue="0" className="inp" /></Field>
-            <label className="md:col-span-2 flex items-center gap-2"><input name="watch" type="checkbox" /> {WATCH_LABEL}</label>
+            <label className="md:col-span-2 flex items-center gap-2"><input name="watch" type="checkbox" defaultChecked /> {WATCH_LABEL}</label>
             <label className="md:col-span-2 flex items-center gap-2"><input name="auto_optimize" type="checkbox" /> {AUTO_LABEL}</label>
             <label className="md:col-span-2 flex items-center gap-2"><input name="add_synced_subtitles" type="checkbox" defaultChecked /> {SYNC_LABEL}</label>
             <label className="md:col-span-2 flex items-center gap-2"><input name="download_subtitles" type="checkbox" /> {DOWNLOAD_LABEL}</label>
@@ -206,6 +207,8 @@ export default function Libraries() {
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {libs.map(l => {
             const s = scans?.find(x => x.library_id === l.id && x.running)
+            const smp = sampler?.libraries.find(x => x.library_id === l.id)
+            const smpNow = sampler?.current?.library_id === l.id ? sampler.current : null
             return (
               <Card key={l.id}>
                 <div className="flex items-start justify-between gap-3">
@@ -229,6 +232,13 @@ export default function Libraries() {
                 {!l.reachable && <div className="mt-2 text-xs text-bad">Folder not reachable by the service account.</div>}
                 {s && <div className="mt-2 text-xs text-muted">Scanning… {s.found} found, {s.probed} analysed, {s.cached} unchanged{s.errors ? `, ${s.errors} errors` : ''}
                   <div className="truncate">{s.current}</div></div>}
+                {smp && (smpNow || smp.pending > 0 || (smp.total > 0 && smp.sampled > 0 && smp.active_mode !== 'off')) && (
+                  <div className="mt-2 text-xs text-muted tabular-nums">
+                    Samples: {smp.sampled} of {smp.total} measured
+                    {smpNow ? ` · Testing ${smpNow.title} (clip ${smpNow.clip}/${smpNow.clips})`
+                      : smp.pending > 0 ? (sampler?.paused ? ' · Paused' : ' · Waiting for idle') : ''}
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-3 mt-3 text-sm">
                   <div><div className="text-xs text-muted">Files</div>{l.stats.files}</div>
                   <div><div className="text-xs text-muted">Size</div>{bytes(l.stats.bytes)}</div>

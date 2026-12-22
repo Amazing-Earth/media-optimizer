@@ -52,7 +52,7 @@ const STATUS_TONE: Record<string, string> = {
   eligible: 'bg-accent/15 text-accent', queued: 'bg-accent/15 text-accent', converting: 'bg-accent/25 text-accent',
   preparing: 'bg-accent/25 text-accent', verifying: 'bg-accent/25 text-accent', replacing: 'bg-warn/20 text-warn',
   review_required: 'bg-warn/20 text-warn', needs_review: 'bg-warn/20 text-warn', completed: 'bg-good/15 text-good', converted: 'bg-good/15 text-good',
-  failed: 'bg-bad/15 text-bad', rejected: 'bg-panel2 text-muted', skipped: 'bg-panel2 text-muted',
+  failed: 'bg-bad/15 text-bad', rejected: 'bg-panel2 text-muted', skipped: 'bg-panel2 text-muted', already_compressed: 'bg-panel2 text-muted',
   not_found: 'bg-panel2 text-muted', synced: 'bg-good/15 text-good', in_sync: 'bg-good/15 text-good', syncing: 'bg-accent/25 text-accent',
   applying: 'bg-warn/20 text-warn', reported: 'bg-accent/15 text-accent',
   dolby_vision: 'bg-warn/20 text-warn', profile: 'bg-warn/20 text-warn', unreadable: 'bg-bad/15 text-bad',

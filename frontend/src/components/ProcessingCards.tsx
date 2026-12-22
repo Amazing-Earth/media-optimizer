@@ -10,7 +10,7 @@ type VerifySpeeds = Record<string, { cpu_fps: number; gpu_fps: number }>
 type Values = {
   cpu_workers?: number; gpu_workers?: number; processing_window?: { start: string; end: string } | null
   decode_check?: string; pause_while_streaming?: boolean; watch_rescan_minutes?: number; converted_suffix?: string; keep_dynamic_hdr?: boolean; keep_originals?: boolean; hw_decoding?: DecodeSpeeds
-  split_encode?: 'auto' | 'off'; gpu_verify?: 'auto' | 'off'; hw_split_encode?: SplitSpeeds; hw_verify?: VerifySpeeds
+  split_encode?: 'auto' | 'off'; gpu_verify?: 'auto' | 'off'; sample_check?: 'auto' | 'scan' | 'before_convert' | 'off'; hw_split_encode?: SplitSpeeds; hw_verify?: VerifySpeeds
   cpu_encoders?: Record<string, number>; hw_tested_version?: string | null
 }
 
@@ -68,6 +68,24 @@ export default function ProcessingCards() {
         onChange={e => set('pause_while_streaming', e.target.checked)} /> Pause conversions while someone is watching on Plex or Jellyfin</label>
       <p className="mt-1 ml-5 text-xs text-muted">Needs a connection below. A running conversion freezes and continues where it was.</p>
       {sys?.held && <p className="mt-2 ml-5 text-warn" role="status">Waiting now: {sys.held}.</p>}
+    </Card>
+
+    <Card title="Size & speed sample check" className="max-w-2xl text-sm mb-4">
+      <fieldset className="space-y-2"><legend className="sr-only">Sample check mode</legend>
+        {[
+          ['auto', 'Automatic (recommended)', 'On graphics-card libraries, tests two 10-second clips in the background when a folder is loaded and when new files arrive (conversions start right away). On processor-only libraries, tests right before converting so scans stay light.'],
+          ['scan', 'Always on library load & new files', 'Tests two 10-second clips in the background on all libraries, including processor-only ones.'],
+          ['before_convert', 'Before converting only', 'Only tests samples right before a queued conversion starts.'],
+          ['off', 'Off', 'Formula estimates only, no sample encoding.'],
+        ].map(([key, label, hint]) => (
+          <label key={key} className="flex items-start gap-2">
+            <input type="radio" name="sample_check" className="mt-1" checked={(v.sample_check ?? 'auto') === key}
+              onChange={() => set('sample_check', key)} />
+            <span>{label}<span className="block text-xs text-muted">{hint}</span></span>
+          </label>
+        ))}
+      </fieldset>
+      <p className="text-xs text-muted mt-3">Videos that would save less than 5% (or grow) are marked Already compressed instead of Failed. Your originals are kept untouched.</p>
     </Card>
 
     <Card title="Check of converted files" className="max-w-2xl text-sm mb-4">

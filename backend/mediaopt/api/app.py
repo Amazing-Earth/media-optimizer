@@ -43,6 +43,7 @@ from .. import (
     updates,
     watcher,
 )
+from .. import sampler as sampler_mod
 from ..config import Settings
 from ..db import Database
 from ..engines import dynamic_hdr, ffmpeg, ffprobe, find_executable, handbrake, subsync, verify
@@ -208,11 +209,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
     pathmap.same_drives({**folders.my_drives(), **_drives(settings)})
+    hardware_lock = threading.Lock()
     db = Database(settings.db_path)
     scan = scanner.Scanner(db, settings.ffprobe_path)
     pool = WorkerPool(db, settings.data_dir, settings.handbrake_path, settings.ffprobe_path, settings.ffmpeg_path)
+    sampler = sampler_mod.LibrarySampler(db, pool, settings.ffprobe_path, is_busy=hardware_lock.locked)
+    scan.on_scanned = sampler.wake
     subs = subtitles.SubtitleWorker(db, settings.data_dir, pool, settings.ffmpeg_path)
-    watch = watcher.Watcher(db, scan)
+    watch = watcher.Watcher(db, scan, sampler=sampler)
     hub = Integrations(db, watch, hold=pool.hold)
     pool.on_replaced, pool.on_added = hub.replaced, hub.added
     pool.plex_subtitles = PlexSubtitles(hub, settings.data_dir / "cache" / "plex-subtitles")
@@ -223,10 +227,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         if settings.start_workers:
             pool.start()
+            sampler.start()
             subs.start()
             watch.start()
             hub.start()
         db.event("info", "system", f"Started version {__version__}; data in {settings.data_dir}")
+        try:
+            rv = db.one("SELECT value FROM settings WHERE key='rules_version'")
+            if not rv or json.loads(rv["value"]) != "2":
+                for r in db.query("SELECT DISTINCT profile FROM libraries"):
+                    scan.reapply_rules(r["profile"])
+                _set(db, "rules_version", "2")
+        except Exception as e:
+            db.event("warning", "system", f"Could not refresh size estimates on startup: {e}")
         task = asyncio.create_task(releases.run()) if settings.start_workers else None
         try:
             yield
@@ -238,11 +251,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             hub.stop()
             watch.stop()
             subs.stop()
+            sampler.stop()
             pool.stop()
             pool.provider.close()
 
     app = FastAPI(title="Media Optimizer", version=__version__, lifespan=lifespan)
-    hardware_lock = threading.Lock()
 
     @app.middleware("http")
     async def local_request(request: Request, call_next):
@@ -265,6 +278,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
     app.state.db, app.state.scanner, app.state.pool, app.state.settings = db, scan, pool, settings
     app.state.subs, app.state.watcher, app.state.integrations = subs, watch, hub
+    app.state.sampler = sampler
 
     @app.exception_handler(RequestValidationError)
     def refused_input(_request, e: RequestValidationError):
@@ -290,7 +304,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ffmpeg_exe = find_executable("ffmpeg", settings.ffmpeg_path)
         has_engines = bool(hb and hb.path and ffmpeg_exe)
         has_setup = bool(pool.setting("welcome_done", False) or db.one("SELECT 1 FROM libraries"))
-        hw_test_needed = bool(has_engines and has_setup and tested_ver != __version__ and dismissed_ver != __version__)
+        hw_test_running = hardware_lock.locked()
+        hw_test_needed = bool(
+            has_engines and has_setup and tested_ver != __version__
+            and dismissed_ver != __version__ and not hw_test_running
+        )
         return {
             "version": __version__,
             "data_dir": str(settings.data_dir),
@@ -318,6 +336,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "cpu_encoders": pool.setting("cpu_encoders", {}),
             "hw_tested_version": tested_ver,
             "hw_test_needed": hw_test_needed,
+            "hw_test_running": hw_test_running,
             "secret_store": secrets.store(),
         }
 
@@ -410,6 +429,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _set(db, "cpu_encoders", cpu_speeds)
         _set(db, "hw_tested_version", __version__)
         _set(db, "hw_test_dismissed_version", None)
+        sampler.wake()
         return {"tested": results, "verified": ok, "decoding": speeds,
                 "split_encode": split_speeds, "verify": verify_speeds,
                 "cpu_encoders": cpu_speeds, "tested_version": __version__}
@@ -425,7 +445,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allowed = {"cpu_workers", "gpu_workers", "processing_window", "decode_check", "subtitle_vad",
                    movein.NOTICE, "opensubtitles_max_candidates", "watch_rescan_minutes", "pause_while_streaming",
                    "converted_suffix", "welcome_done", "subtitle_languages", "keep_dynamic_hdr",
-                   "keep_originals", updates.ENABLED, "split_encode", "gpu_verify",
+                   "keep_originals", updates.ENABLED, "split_encode", "gpu_verify", "sample_check",
                    "hw_test_dismissed_version"}
         if key not in allowed:
             raise HTTPException(400, f"unknown setting; allowed: {sorted(allowed)}")
@@ -440,6 +460,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, f"split_encode must be one of {list(handbrake.SPLIT_MODES)}")
         if key == "gpu_verify" and new not in verify.HW_VERIFY_MODES:
             raise HTTPException(400, f"gpu_verify must be one of {list(verify.HW_VERIFY_MODES)}")
+        if key == "sample_check" and new not in handbrake.SAMPLE_MODES:
+            raise HTTPException(400, f"sample_check must be one of {list(handbrake.SAMPLE_MODES)}")
         if key == "hw_test_dismissed_version" and new is not None and (
                 type(new) is not str or not 0 < len(new) <= 40):
             raise HTTPException(400, "hw_test_dismissed_version must be a version string or null")
@@ -467,6 +489,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if key in ("converted_suffix", "keep_dynamic_hdr"):
             for r in db.query("SELECT DISTINCT profile FROM libraries"):
                 scan.reapply_rules(r["profile"])
+        if key == "sample_check":
+            sampler.wake()
         return {"ok": True}
 
     load = sysload.Monitor()
@@ -578,6 +602,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.execute(f"UPDATE libraries SET {', '.join(f'{k}=?' for k in d)} WHERE id=?", [*d.values(), lib_id])
         if d.keys() - {"name", "watch", "ignore_patterns", "subtitle_languages", "recovery_path", "temp_path"}:
             scan.reapply_rules(d.get("profile", existing["profile"]))
+        if d.keys() & {"profile", "hardware", "enabled"}:
+            sampler.wake()
         return library_values(db.one("SELECT * FROM libraries WHERE id=?", (lib_id,)))
 
     @app.delete("/api/libraries/{lib_id}")
@@ -621,6 +647,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/scans")
     def scans():
         return scan.status()
+
+    @app.get("/api/sampler/status")
+    def sampler_status():
+        return sampler.status()
+
+    @app.post("/api/sampler/pause")
+    def sampler_pause(paused: bool = True):
+        sampler.pause(paused)
+        return {"paused": sampler.paused.is_set()}
+
+    @app.post("/api/libraries/{lib_id}/resample")
+    def resample_library(lib_id: int):
+        lib = db.one("SELECT * FROM libraries WHERE id=?", (lib_id,))
+        if not lib:
+            raise HTTPException(404)
+        db.execute(
+            "UPDATE media_files SET sample_profile=NULL, sample_size_bytes=NULL, sample_fps=NULL, "
+            "sample_at=NULL, sample_error=NULL WHERE library_id=? AND status NOT IN "
+            "('queued','preparing','converting','verifying','review_required','replacing','completed')",
+            (lib_id,))
+        scan.reapply_rules(lib["profile"])
+        sampler.wake()
+        return {"ok": True}
 
     # ---- media ----------------------------------------------------------
     @app.get("/api/media")
@@ -714,6 +763,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             f"m.resolution, m.fps, m.bit_depth, m.hdr, m.audio_codecs, m.audio_count, m.subtitle_count, "
             f"m.chapter_count, m.status, m.optimized_profile, m.nlink, m.probe_error, "
             f"m.converted_at, m.converted_with, m.converted_copy, "
+            f"m.sample_profile, m.sample_size_bytes, m.sample_fps, m.sample_at, l.profile AS library_profile, "
             # Has subtitles, but none in a plain text format.
             f"NULLIF({batch.SUBS_KIND.format('m.id')}, 'text') AS subs_need_transcode "
             f"FROM {tables} WHERE {w} "
@@ -724,6 +774,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if was := converted.describe(r, ending):
                 was["with"] = names.get(was["with"], was["with"])
             r["converted"] = was
+            sampled = bool(r["sample_profile"] == r["library_profile"] and r["sample_size_bytes"] is not None)
+            r["sampled"] = sampled
+            r["sample_est_seconds"] = (
+                round(r["duration_s"] * (r["fps"] or 24.0) / r["sample_fps"])
+                if sampled and r["sample_fps"] and r["duration_s"] else None
+            )
         batch.explain(db, rows)
         return {"total": total["n"], "items": rows, "counts": counts}
 

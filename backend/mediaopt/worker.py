@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import converted, jobs, paths, profiles, replace, scanner, subtracks, tracks
+from . import batch, converted, jobs, paths, profiles, replace, scanner, subtracks, tracks
 from .db import Database
 from .engines import dynamic_hdr, handbrake, verify
 from .engines.ffprobe import ProbeError, probe
@@ -34,6 +34,16 @@ def _size_change(saved: int) -> str:
     if saved == 0:
         return "same size"
     return f"{abs(saved)} bytes {'smaller' if saved > 0 else 'larger'}"
+
+
+def _fmt_bytes(n: int) -> str:
+    v = float(abs(n))
+    for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
+        if v < 1024 or unit == "PB":
+            text = f"{v:.0f}" if v >= 100 or unit == "B" else f"{v:.1f}"
+            return f"{'-' if n < 0 else ''}{text} {unit}"
+        v /= 1024
+    return f"{n} B"
 
 
 _WARNINGS = "\nWarnings: "  # separates the warnings line from the rest of a job message
@@ -378,6 +388,7 @@ class WorkerPool:
             finally:
                 self._cleanup_output(job["id"])
                 shutil.rmtree(self.work_dir / f"job-{job['id']}-subs", ignore_errors=True)
+                shutil.rmtree(self.work_dir / f"job-{job['id']}-sample", ignore_errors=True)
                 with self._lock:
                     self._cancel.discard(job["id"])
                     self._procs.pop(job["id"], None)
@@ -474,6 +485,48 @@ class WorkerPool:
             raise RuntimeError(f"another job still needs {out}")
         _remove(out)
 
+        decoder = handbrake.choose_decoder(prof, enc, verified, self.setting("hw_decoding", {}),
+                                           "HDR10+" if dyn.found.plus else src_info.hdr)
+        if dyn.how == "encoder" or (dyn.found.dv_profile not in (None, 8)
+                                    and not (dyn.found.dv_profile == 7 and decoder == "nvdec")):
+            # Only HandBrake's own decoder passes the data on; for dual-layer profile 7 only NVDEC is verified.
+            decoder = None
+        use_split = handbrake.choose_split_encode(
+            enc, src_info, prof, self.setting("hw_split_encode", {}),
+            self.setting("split_encode", "auto"), int(self.setting("gpu_workers", 1)))
+
+        # Pre-encode sample check: runs only when not already sampled on library scan,
+        # and on GPU libraries in "auto"/"scan" mode conversions start immediately.
+        sample_mode = self.setting("sample_check", "auto")
+        already_sampled = (media.get("sample_profile") == job["profile"]
+                           and media.get("sample_size_bytes") is not None)
+        should_sample = (
+            not job.get("skip_sample")
+            and not already_sampled
+            and (src_info.duration_s or 0) >= handbrake.SAMPLE_MIN_DURATION_S
+            and (sample_mode == "before_convert"
+                 or (sample_mode == "auto" and not handbrake.is_hardware(enc)))
+        )
+        if should_sample:
+            jobs.begin_step(self.db, jid, "sample")
+            predicted, decoder, use_split = self._sample_size_check(
+                jid, src, prof, enc, src_info, decoder, use_split, dyn, log)
+            self._check_cancelled(jid)
+            if predicted is not None:
+                saved_ratio = (st.st_size - predicted) / st.st_size
+                if saved_ratio < handbrake.SAMPLE_MIN_SAVINGS_RATIO:
+                    msg = batch.sample_skip_message(st.st_size, predicted)
+                    log(msg)
+                    if job["profile"] == lib["profile"]:
+                        self.db.execute("UPDATE media_files SET est_size_bytes=? WHERE id=?", (predicted, media["id"]))
+                    jobs.set_status(self.db, jid, "skipped", msg, progress=100, eta_s=None,
+                                    engine_version=f"HandBrake {self.hb.version}")
+                    self.db.event("info", "worker", f"Job {jid} skipped: {msg}")
+                    return
+                log(f"Sample check: predicted {_fmt_bytes(predicted)} ({saved_ratio * 100:.1f}% smaller); "
+                    "continuing with full conversion")
+                self.db.execute("UPDATE jobs SET progress=0, eta_s=NULL WHERE id=?", (jid,))
+
         # Compare the subtitles with the speech before the long encode.
         synced: list[subtracks.Outcome] = []
         subs_tmp = self.work_dir / f"job-{jid}-subs"
@@ -500,18 +553,8 @@ class WorkerPool:
 
         # 4-5. convert
         jobs.begin_step(self.db, jid, "convert")
-        decoder = handbrake.choose_decoder(prof, enc, verified, self.setting("hw_decoding", {}),
-                                           "HDR10+" if dyn.found.plus else src_info.hdr)
-        if dyn.how == "encoder" or (dyn.found.dv_profile not in (None, 8)
-                                    and not (dyn.found.dv_profile == 7 and decoder == "nvdec")):
-            # Only HandBrake's own decoder passes the data on; for dual-layer profile 7 only NVDEC is verified.
-            decoder = None
         extraction = dynamic_hdr.Extraction(src, dyn.found, tmp_root / f"job-{jid}-hdr", self.ffmpeg_path) \
             if dyn.how == "inject" else None
-
-        use_split = handbrake.choose_split_encode(
-            enc, src_info, prof, self.setting("hw_split_encode", {}),
-            self.setting("split_encode", "auto"), int(self.setting("gpu_workers", 1)))
 
         def convert(decoder: str | None, split: bool = False) -> None:
             cmd = handbrake.build_command(self.hb.path, src, str(out), prof, enc, src_info, decoder,
@@ -897,6 +940,113 @@ class WorkerPool:
             raise Cancelled()
         if self._stop.is_set():
             raise RuntimeError("the app was stopped")
+
+    def _run_sample_clip(self, jid: int, cmd: list[str], timeout: int = 180) -> None:
+        kwargs: dict = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = 0x00004000 | 0x08000000  # BELOW_NORMAL_PRIORITY | CREATE_NO_WINDOW
+        else:
+            kwargs["preexec_fn"] = lambda: os.nice(10)
+        proc = subprocess.Popen(cmd, **kwargs)
+        with self._lock:
+            self._procs[jid] = self._encoders[jid] = proc
+            stop = jid in self._cancel or self._stop.is_set()
+            if self.held and not stop:
+                _suspend(proc, True)
+        if stop:
+            _terminate(proc)
+        try:
+            try:
+                _, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as e:
+                _terminate(proc)
+                with contextlib.suppress(Exception):
+                    proc.communicate(timeout=5)
+                raise RuntimeError(f"sample clip timed out after {timeout}s") from e
+        finally:
+            with self._lock:
+                self._encoders.pop(jid, None)
+                self._procs.pop(jid, None)
+        if jid in self._cancel:
+            raise Cancelled()
+        if proc.returncode != 0:
+            err = (stderr or b"").decode(errors="replace").strip()
+            raise RuntimeError(f"HandBrakeCLI sample exited with code {proc.returncode}: {err[-400:]}")
+
+    def _sample_size_check(self, jid: int, src: str, prof: dict, enc: str, src_info,
+                           decoder: str | None, use_split: bool, dyn, log) -> tuple[int | None, str | None, bool]:
+        sample_dir = self.work_dir / f"job-{jid}-sample"
+        sample_dir.mkdir(parents=True, exist_ok=True)
+        ext = ".mp4" if prof.get("container") == "av_mp4" else ".mkv"
+        dur = float(src_info.duration_s or 0)
+        clip_s = handbrake.SAMPLE_CLIP_SECONDS
+        starts = handbrake.sample_positions(dur)
+        cur_decoder, cur_split = decoder, use_split
+        samples: list[tuple[int, float]] = []
+        try:
+            for idx, start_s in enumerate(starts, 1):
+                self._check_cancelled(jid)
+                clip_out = sample_dir / f"clip-{idx}{ext}"
+                _remove(clip_out)
+                jobs.set_status(self.db, jid, "preparing",
+                                f"Testing sample {idx} of {len(starts)} to check expected size",
+                                progress=round((idx - 1) / len(starts) * 100, 1), eta_s=None,
+                                engine_version=f"HandBrake {self.hb.version}")
+
+                def run_clip(dec: str | None, split: bool, out_path: Path = clip_out, start: int = start_s) -> None:
+                    cmd = handbrake.build_command(
+                        self.hb.path, src, str(out_path), prof, enc, src_info, dec,
+                        dynamic_hdr=not dyn.found or dyn.how == "encoder",
+                        split_encode=split, sample=(start, clip_s))
+                    self._run_sample_clip(jid, cmd)
+
+                try:
+                    run_clip(cur_decoder, cur_split)
+                except Cancelled:
+                    raise
+                except RuntimeError as e:
+                    self._check_cancelled(jid)
+                    if cur_split:
+                        log(f"Sample split-frame encoding failed ({e}); trying without split-frame")
+                        _remove(clip_out)
+                        try:
+                            run_clip(cur_decoder, False)
+                            cur_split = False
+                        except Cancelled:
+                            raise
+                        except RuntimeError as e2:
+                            self._check_cancelled(jid)
+                            if not cur_decoder:
+                                raise
+                            log(f"Sample GPU decoding failed ({e2}); trying with the processor")
+                            _remove(clip_out)
+                            run_clip(None, False)
+                            cur_decoder, cur_split = None, False
+                    elif cur_decoder:
+                        log(f"Sample GPU decoding failed ({e}); trying with the processor")
+                        _remove(clip_out)
+                        run_clip(None, False)
+                        cur_decoder = None
+                    else:
+                        raise
+                if not clip_out.exists() or clip_out.stat().st_size == 0:
+                    raise RuntimeError("sample clip produced no output")
+                clip_dur = float(clip_s)
+                with contextlib.suppress(ProbeError, OSError):
+                    clip_info, _ = probe(str(clip_out), self.ffprobe_path)
+                    if clip_info.duration_s and clip_info.duration_s > 0:
+                        clip_dur = clip_info.duration_s
+                samples.append((clip_out.stat().st_size, clip_dur))
+                _remove(clip_out)
+            return handbrake.predict_size_from_samples(samples, dur), cur_decoder, cur_split
+        except Cancelled:
+            raise
+        except Exception as e:
+            self._check_cancelled(jid)
+            log(f"Sample check could not finish ({e}); continuing with full conversion")
+            return None, cur_decoder, cur_split
+        finally:
+            shutil.rmtree(sample_dir, ignore_errors=True)
 
     def _encode(self, jid: int, cmd: list[str], log) -> None:
         kwargs: dict = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}

@@ -95,7 +95,8 @@ export function JobList({ url, mode, jobsData, reviewActions }: {
                   if (window.confirm('Have you inspected the video and preserved its backups? This closes recovery for this job and stops automatic retries.')) {
                     act(() => api.post(`/api/jobs/${j.id}/resolve?inspected=true`))
                   }
-                }}>Mark recovery resolved</Button> : mode === 'history' && ['failed', 'cancelled', 'rejected'].includes(j.status) &&
+                }}>Mark recovery resolved</Button> : mode === 'history' && j.status === 'skipped' ?
+                <Button disabled={pending} title="Convert anyway without sample check" onClick={() => act(() => api.post(`/api/jobs/${j.id}/retry`))}><RotateCcw size={14} /> Convert anyway</Button> : mode === 'history' && ['failed', 'cancelled', 'rejected'].includes(j.status) &&
                 <Button disabled={pending} title="Retry" onClick={() => act(() => api.post(`/api/jobs/${j.id}/retry`))}><RotateCcw size={14} /> Retry</Button>}
             </div>
           </div>
