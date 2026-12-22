@@ -37,8 +37,9 @@ def test_listing(app_env, tmp_path):
 @pytest.mark.parametrize("path", ["..", r"C:\Media\..\Windows", "C:/Media/../..", "Movies", "a\0b", r"C:Movies"])
 def test_odd_paths_are_refused(app_env, path, monkeypatch):
     _, client = app_env
-    monkeypatch.setattr(os, "scandir", lambda p: pytest.fail(f"opened {p}"))
-    assert client.post("/api/folders", json={"path": path}).status_code == 400
+    with monkeypatch.context() as m:
+        m.setattr(os, "scandir", lambda p: pytest.fail(f"opened {p}"))
+        assert client.post("/api/folders", json={"path": path}).status_code == 400
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows drives")
@@ -53,12 +54,13 @@ def test_service_uses_the_network_address(app_env, tmp_path, monkeypatch):
     def refuse(path):
         opened.append(path)
         raise PermissionError(path)
-    monkeypatch.setattr(os, "scandir", refuse)
-    drive = {"path": r"\\box\share", "name": r"Q: (\\box\share)", "network": True, "kind": None}
-    assert drive in ask(None).json()["folders"]
-    answer = ask(r"Q:\Films").json()["detail"]
-    assert opened == [r"\\box\share\Films"] and r"\\box\share\Films" in answer and "Windows account" in answer
-    assert "network address" in ask(r"Y:\Films").json()["detail"]
+    with monkeypatch.context() as m:
+        m.setattr(os, "scandir", refuse)
+        drive = {"path": r"\\box\share", "name": r"Q: (\\box\share)", "network": True, "kind": None}
+        assert drive in ask(None).json()["folders"]
+        answer = ask(r"Q:\Films").json()["detail"]
+        assert opened == [r"\\box\share\Films"] and r"\\box\share\Films" in answer and "Windows account" in answer
+        assert "network address" in ask(r"Y:\Films").json()["detail"]
 
 
 def test_suggestions_skip_network_drives(tmp_path, monkeypatch):
