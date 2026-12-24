@@ -102,6 +102,17 @@ Invoke-Checked 'Install app and dependencies into embedded runtime' {
 }
 if (Test-Path $leftover) { Remove-Item -Recurse -Force $leftover }
 
+# pip compiles with the build folder's full path inside each .pyc, which would carry this computer's user name.
+# Compile again with a neutral path.
+Get-ChildItem $siteDir -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force
+Invoke-Checked 'Compile the app without the build path' {
+    & (Join-Path $pyDir 'python.exe') -m compileall -q -s $siteDir -p 'site-packages' $siteDir
+}
+# pip also records the folder it installed the app from.
+Get-ChildItem $siteDir -Directory -Filter 'mediaopt-*.dist-info' | ForEach-Object {
+    Remove-Item (Join-Path $_.FullName 'direct_url.json') -ErrorAction SilentlyContinue
+}
+
 # Remove unsigned pip script wrappers and pywin32's unused GUI/service host executables.
 foreach ($drop in @((Join-Path $siteDir 'bin'), (Join-Path $siteDir 'win32\pythonservice.exe'), (Join-Path $siteDir 'pythonwin\Pythonwin.exe'))) {
     if (Test-Path $drop) { Remove-Item -Recurse -Force $drop }
