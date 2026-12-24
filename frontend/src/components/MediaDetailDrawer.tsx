@@ -1,5 +1,5 @@
 import { Captions, Check, Copy, ListPlus, Search, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import {
   api, bytes, duration, historyMessage, formatCodec, formatResolution, type Media,
   type MediaDetail, mediaName, savings, type Subtitle,
@@ -35,12 +35,14 @@ export default function MediaDetailDrawer({
   onClose,
   onConvert,
   onSyncSubtitles,
+  keepButton,
 }: {
   media: Media
   busy?: boolean
   onClose: () => void
   onConvert: (m: Media) => void
   onSyncSubtitles: (m: Media) => void
+  keepButton?: ReactNode
 }) {
   const [detail, setDetail] = useState<MediaDetail | null>(null)
   const [subs, setSubs] = useState<Subtitle[]>([])
@@ -128,12 +130,13 @@ export default function MediaDetailDrawer({
 
         <div className="flex-1 overflow-auto p-5 space-y-5 text-sm">
           <div className="flex flex-wrap gap-2">
-            <Button kind="primary" disabled={busy} onClick={() => onConvert(media)}>
-              <ListPlus size={14} /> Convert…
-            </Button>
+            {!media.keep_as_is && <Button kind="go" big disabled={busy} onClick={() => onConvert(media)}>
+              <ListPlus size={15} /> Convert…
+            </Button>}
             <Button onClick={() => onSyncSubtitles(media)}>
               <Captions size={14} /> Sync subtitles
             </Button>
+            {keepButton}
             <Button title="Look for text subtitles online and save the one that matches the speech" onClick={() => setFinding(true)}>
               <Search size={14} /> Find subtitles
             </Button>

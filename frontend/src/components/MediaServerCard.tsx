@@ -17,7 +17,7 @@ const INFO: Record<'plex' | 'jellyfin', { port: number; key: string; hint: React
           <li>Open any movie or episode in Plex Web (<a href="https://app.plex.tv" target="_blank" rel="noreferrer" className="text-accent underline">app.plex.tv</a>).</li>
           <li>Click <b>… (More) → Get Info → View XML</b> (bottom-left).</li>
           <li>Copy the value at the very end of the new tab’s address bar after <code>X-Plex-Token=</code>.</li>
-          <li>Enter your Plex server’s local LAN IP (e.g. <code>192.168.2.10</code> — <code>http://</code> and <code>:32400</code> are added automatically). If your server runs a VPN, Plex Remote Access may show a <code>10.x.x.x</code> VPN address instead of your local IP.</li>
+          <li>Enter your Plex server’s local LAN IP (e.g. <code>192.168.1.10</code> — <code>http://</code> and <code>:32400</code> are added automatically). If your server runs a VPN, Plex Remote Access may show a <code>10.x.x.x</code> VPN address instead of your local IP.</li>
         </ol>
       </div>
     ),

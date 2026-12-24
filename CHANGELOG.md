@@ -4,6 +4,10 @@
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.22 | Don't convert button (hides a video without removing it), green Convert button, sortable TV Shows page with convert time per series |
+| 0.1.7.21 | Longer size samples (a minute per video) and Try again with the processor after a failed check on the graphics card |
+| 0.1.7.20 | Sound track problems go to Review instead of failing, faster Subtitles page, pause buttons on the running video |
+| 0.1.7.19 | Pause now: freeze running conversions and carry on from the same point |
 | 0.1.7.18 | Expanded setup wizard, clearer Settings (Plex & Subtitles grouped), auto-http:// URLs, accurate sample speed |
 | 0.1.7.17 | Background 2×10s sample testing on library load & new arrivals with convert-time estimates |
 | 0.1.7.16 | Fixed size estimator for already-compressed files and added pre-encode 3-clip sample check |
@@ -29,6 +33,31 @@
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.22 · Local Windows build · 24 December 2026
+
+* **Don't convert.** A yellow button beside Sync subtitles on the Movies and TV Shows pages, in the selection bar and in a video's details. The file stays exactly where it is and stays in the library, but it is hidden from the lists, left out of the savings totals, Batch Convert and size sampling, and never queued, even in a library that converts new files by itself. The **Don't convert** filter lists them, with **Show again** to bring one back.
+* **Sorting on the TV Shows page.** Click any column (Series, Seasons, Episodes, Total size, Est. savings, or the new Savings %) to sort the series. A series' episodes stay inside it, and the choice is remembered.
+* **Convert time per series.** The TV Shows page shows how long converting a series' worthwhile episodes would take, one after another, from their size tests (sortable too). Hover for how many episodes have their own test.
+* **Green Convert button**, a little bigger, on the Movies and TV Shows pages, in Batch Convert and on Start converting.
+
+## 0.1.7.21 · Local Windows build · 24 December 2026
+
+* **Better size estimates.** The two sample clips per video are now 30 seconds each instead of 10, a minute of the film in all, before converting and in the background. Videos sampled earlier keep their old estimate until you press **Resample** on the Libraries page.
+* **Try again with the processor.** When a conversion that used the graphics card fails its check, the Review page lists it with **Try again with the processor** (the processor encodes and reads the picture this time) or **Hide**. Sound tracks left out earlier stay left out.
+
+## 0.1.7.20 · Local Windows build · 24 December 2026
+
+* **Sound track problems no longer fail the whole conversion.** If the check finds a sound track that does not play cleanly while the picture does, the app checks each track on its own and looks at the same moment in the original. The result goes to **Review** with a list such as *"Sound track 1 (Italian, AC3 5.1) does not play cleanly from about 4:12. The original has the same problem"*. Approve it as it is, or choose **Convert again without this track**. Problems in the picture still fail, as before. Automatic libraries wait for approval in this case.
+* **Faster Subtitles page.** The database gets an index for finding a video's subtitles. Since 0.1.7.15 the newer SQLite in the signed Python no longer built it on the fly, so each refresh read every subtitle entry for every video (0.8 s on a large library, now 0.03 s). Database version 16.
+* **Pause buttons on the running video.** **Pause after this video** and **Pause now** sit under the Cancel button of the video being converted on the Queue page, and on the Dashboard's *Converting now* card. The page header keeps Pause or Resume only while nothing runs.
+
+## 0.1.7.19 · Local Windows build · 22 December 2026
+
+* **Pause now.** The Queue page offers **Pause after these videos** (as before: running conversions finish, the next ones wait) and **Pause now**. Pause now freezes HandBrake, FFmpeg and the other helper programs where they are. **Resume processing** carries on from the same point without starting over. Running videos show **Paused** in the queue.
+* What Pause now cannot freeze: saving the new file in place of the original finishes first, so a replacement is never left half done. If the app closes while paused, the current step starts again next time, as before.
+* Time limits on helper programs no longer count the time they were paused, so a long pause does not make a step fail.
+* The tray icon's **Pause conversions** still pauses after the running videos. Its **Resume** also continues a Pause now.
 
 ## 0.1.7.18 · Windows release · 21 December 2026
 

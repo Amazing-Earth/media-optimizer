@@ -1,5 +1,5 @@
 export type Media = {
-  last_output_size?: number | null
+  last_output_size?: number | null; keep_as_is?: number
   id: number; library_id: number; kind: string; path: string; rel_path: string; title: string | null
   year: number | null; series: string | null; season: number | null; episode: number | null
   size_bytes: number; est_size_bytes: number | null; container: string | null; duration_s: number | null
@@ -23,7 +23,7 @@ export type SamplerStatus = {
 }
 export type MediaCounts = {
   all: number; eligible: number; dolby_vision: number; needs_review: number; skipped: number
-  queued: number; review_required: number; completed: number; failed: number
+  queued: number; review_required: number; completed: number; failed: number; kept: number
 }
 export type ProbeAudioTrack = {
   codec: string; profile: string | null; channels: number | null; language: string | null
@@ -58,6 +58,12 @@ export type Job = {
   resolution: string | null; video_codec: string | null
   content_verified: boolean; replacement_state?: string | null; checking?: boolean; checks_subtitles: number; asks_first: number
   steps: { name: 'prepare' | 'sample' | 'subtitles' | 'convert' | 'verify' | 'save'; seconds: number; running: boolean }[]
+  track_problems?: TrackProblem[]; audio_leave_out?: number[]; used_gpu?: number
+}
+/** A sound track of the new file that did not play cleanly, while the picture did. */
+export type TrackProblem = {
+  track: number; source_track: number; language: string | null; codec: string | null; channels: number | null
+  at: number | null; detail: string; in_original: boolean | null; text?: string
 }
 export type Library = {
   id: number; name: string; kind: 'movies' | 'tv' | 'other'; root_path: string; temp_path: string | null
@@ -100,7 +106,7 @@ export type SystemStatus = {
   secret_store: { secure: boolean; name: string | null }
   version: string; data_dir: string; service: boolean; can_open_files: boolean; workers_running: boolean; verified_hw_encoders: string[]
   hw_tested_version?: string | null; hw_test_needed?: boolean; hw_test_running?: boolean; cpu_encoders?: Record<string, number>
-  paused: boolean; held: string | null; in_schedule: boolean
+  paused: boolean; paused_now?: boolean; held: string | null; in_schedule: boolean
   ui_hash?: string | null
   counts?: { queue: number; review: number; subtitles: number }
   engines: { handbrake: { path: string | null; version: string | null; encoders: string[]; hardware_encoders: string[] }
@@ -205,3 +211,6 @@ export function formatAudioSummary(raw?: string | null): { short: string; full: 
 
 export const plural = (n: number, singular: string, pluralForm = `${singular}s`): string =>
   `${n} ${n === 1 ? singular : pluralForm}`
+
+/** Job steps that run in a helper program, so Pause now can freeze them. Saving the new file finishes first. */
+export const FREEZABLE = ['preparing', 'converting', 'verifying']

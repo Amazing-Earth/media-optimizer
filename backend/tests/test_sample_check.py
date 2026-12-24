@@ -258,8 +258,8 @@ def test_worker_skips_sample_when_disabled_or_short(tmp_path, monkeypatch):
 
 
 def test_sample_positions_and_average_fps():
-    # 2x10s clips at 25% and 70% into a 1-hour video (centered on each mark)
-    assert handbrake.sample_positions(3600.0) == [895, 2515]
+    # 2x30s clips at 25% and 70% into a 1-hour video (centered on each mark)
+    assert handbrake.sample_positions(3600.0) == [885, 2505]
     assert handbrake.parse_average_fps("average encoding speed for job is 142.5 fps") == 142.5
     assert handbrake.parse_average_fps("average encoding speed for job is 0.0 fps") is None
     assert handbrake.parse_average_fps("no speed here") is None

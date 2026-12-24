@@ -1,8 +1,9 @@
-import { ArrowUpToLine, Ban, Copy, FolderOpen, Play, RotateCcw } from 'lucide-react'
+import { ArrowUpToLine, Ban, Copy, FolderOpen, Pause, Play, RotateCcw, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { api, bytes, historyMessage, type Job, mediaName, type SystemStatus } from '../api'
+import { api, bytes, FREEZABLE, historyMessage, type Job, mediaName, type SystemStatus } from '../api'
 import JobSteps, { JobTimes } from '../components/JobSteps'
 import LiveStats from '../components/LiveStats'
+import PauseControls from '../components/PauseControls'
 import { Badge, Button, Empty, ErrorNote, Page } from '../components/ui'
 import { MEANING } from '../components/statusLabels'
 import { usePoll } from '../components/hooks'
@@ -26,8 +27,25 @@ function FilePath({ job, file, label, canOpen, onError }: { job: Job; file: 'ori
 
 export type JobsData = { data: Job[] | null; error: string | null; refresh: () => void }
 
-export function JobList({ url, mode, jobsData, reviewActions }: {
+/** Sound tracks that did not play cleanly. The picture did, so the user chooses: approve anyway, or convert again without them. */
+function TrackProblems({ job, pending, onAgain }: { job: Job; pending: boolean; onAgain: () => void }) {
+  const problems = job.track_problems ?? []
+  const n = problems.length
+  return <div role="status" className="mt-3 rounded border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="font-medium text-warn flex items-center gap-1.5"><TriangleAlert size={15} /> {n === 1 ? 'A sound track has a problem' : `${n} sound tracks have problems`}</div>
+      <Button kind="soft" disabled={pending} title="Dismisses this result and converts the original again, leaving these sound tracks out"
+        onClick={() => { if (window.confirm(`Convert again without ${n === 1 ? 'this sound track' : 'these sound tracks'}? This result is dismissed and the original stays as it is.`)) onAgain() }}>
+        <RotateCcw size={14} /> Convert again without {n === 1 ? 'this track' : 'these tracks'}</Button>
+    </div>
+    <ul className="mt-1.5 space-y-0.5">{problems.map(p => <li key={p.track} className="break-words">{p.text ?? `Sound track ${p.track + 1} does not play cleanly`}</li>)}</ul>
+    <p className="mt-1.5 text-xs text-muted">The picture plays cleanly. Approve to keep the new file as it is, or convert again without {n === 1 ? 'this track' : 'these tracks'}.</p>
+  </div>
+}
+
+export function JobList({ url, mode, jobsData, reviewActions, pausedNow = false, runningActions }: {
   url: string; mode: 'queue' | 'review' | 'history'; jobsData?: JobsData; reviewActions?: (job: Job) => ReactNode
+  pausedNow?: boolean; runningActions?: (running: number) => ReactNode
 }) {
   const polled = usePoll(
     () => (jobsData ? Promise.resolve([] as Job[]) : api.get<Job[]>(url)),
@@ -72,6 +90,7 @@ export function JobList({ url, mode, jobsData, reviewActions }: {
               <div className="flex items-center gap-2">
                 <span className="font-medium truncate">{mediaName(j)}</span>
                 <Badge status={j.status} label={MEANING[j.message?.startsWith('dry run') ? 'tested' : j.status]?.label ?? j.status.replace('_', ' ')} />
+                {pausedNow && FREEZABLE.includes(j.status) && <Badge status="paused" label="Paused" />}
               </div>
               <div className="text-xs text-muted truncate">{j.profile_name} · {j.resolution} {j.video_codec} · {bytes(j.source_size)}
                 {j.output_size && j.source_size > 0 ? <> → {bytes(j.output_size)} <span className={j.output_size < j.source_size ? 'text-good' : 'text-warn'}>
@@ -84,7 +103,8 @@ export function JobList({ url, mode, jobsData, reviewActions }: {
               {mode !== 'queue' && <JobTimes job={j} />}
               {rest(j) && !(mode === 'queue' && ['verifying', 'replacing'].includes(j.status)) && <div className="text-xs mt-0.5 text-muted break-words whitespace-pre-line">{rest(j)}</div>}
             </div>
-            <div className="flex gap-1.5 shrink-0">
+            <div className="flex flex-col items-end gap-1.5 shrink-0">
+            <div className="flex gap-1.5">
               {mode === 'queue' && j.status === 'queued' && j.id !== data.find(x => x.status === 'queued')?.id &&
                 <Button disabled={pending} title="Move to top" onClick={() => act(() => api.post(`/api/jobs/${j.id}/move`, { before_job_id: data.find(x => x.status === 'queued')?.id }))}><ArrowUpToLine size={14} /></Button>}
               {mode === 'review' && reviewActions?.(j)}
@@ -99,7 +119,10 @@ export function JobList({ url, mode, jobsData, reviewActions }: {
                 <Button disabled={pending} title="Convert anyway without sample check" onClick={() => act(() => api.post(`/api/jobs/${j.id}/retry`))}><RotateCcw size={14} /> Convert anyway</Button> : mode === 'history' && ['failed', 'cancelled', 'rejected'].includes(j.status) &&
                 <Button disabled={pending} title="Retry" onClick={() => act(() => api.post(`/api/jobs/${j.id}/retry`))}><RotateCcw size={14} /> Retry</Button>}
             </div>
+            {mode === 'queue' && FREEZABLE.includes(j.status) && runningActions?.(data.filter(x => FREEZABLE.includes(x.status)).length)}
+            </div>
           </div>
+          {mode === 'review' && !!j.track_problems?.length && <TrackProblems job={j} pending={pending} onAgain={() => act(() => api.post(`/api/jobs/${j.id}/again-without`, {}))} />}
           {mode === 'review' && !j.content_verified && <p className="mt-2 text-sm text-warn">
             This conversion was made before content checks were saved. Dismiss this job and convert again to enable approval. Both files will stay in place.
           </p>}
@@ -112,17 +135,29 @@ export function JobList({ url, mode, jobsData, reviewActions }: {
   )
 }
 
+
 export default function Queue() {
   const { data: sys, refresh } = usePoll(() => api.get<SystemStatus>('/api/system/status'), 5000)
+  const [busy, setBusy] = useState(false)
+  const { data: running } = usePoll(() => api.get<Job[]>(`/api/queue?status=${FREEZABLE.join(',')}`), 3000)
   const paused = !!sys?.paused
-  const waiting = paused ? 'Processing is paused. A conversion that was already running finishes.' : sys?.held ? `Conversions wait: ${sys.held}.`
+  const pausedNow = !!sys?.paused_now
+  const waiting = pausedNow ? 'Processing is paused. Running conversions are frozen where they are and carry on from the same point when you resume. If the app closes meanwhile, their current step starts again.'
+    : paused ? 'Processing is paused. A conversion that was already running finishes.' : sys?.held ? `Conversions wait: ${sys.held}.`
     : sys && !sys.in_schedule ? 'New conversions wait for the processing hours chosen on the Settings page.' : null
+  const pause = (query: string) => {
+    setBusy(true)
+    api.post(`/api/system/pause?${query}`).then(refresh).finally(() => setBusy(false))
+  }
+  const onRunning = (n: number) => <PauseControls sys={sys} running={n} onChange={refresh} />
+  const actions = running?.length ? null : paused
+    ? <Button kind="primary" disabled={busy} onClick={() => pause('paused=false')}><Play size={14} /> Resume processing</Button>
+    : <Button disabled={busy} title="Nothing starts until you resume" onClick={() => pause('paused=true')}><Pause size={14} /> Pause processing</Button>
   return (
-    <Page title="Conversion Queue" actions={<Button onClick={() => api.post(`/api/system/pause?paused=${!paused}`).then(refresh)}>
-      {paused ? 'Resume processing' : 'Pause processing'}</Button>}>
+    <Page title="Conversion Queue" actions={actions}>
       <LiveStats className="mb-5" />
       {waiting && <div role="status" className="mb-4 rounded border border-warn/40 bg-warn/10 text-warn text-sm px-3 py-2">{waiting}</div>}
-      <JobList url="/api/queue?status=queued,preparing,converting,verifying,replacing" mode="queue" />
+      <JobList url="/api/queue?status=queued,preparing,converting,verifying,replacing" mode="queue" pausedNow={pausedNow} runningActions={onRunning} />
     </Page>
   )
 }

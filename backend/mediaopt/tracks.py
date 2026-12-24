@@ -34,7 +34,8 @@ def _wanted(language: str | None, languages: list[str]) -> bool:
 
 def choose_audio(profile: dict, audio: Sequence[AudioTrack]) -> list[AudioChoice]:
     languages = profile.get("audio_languages") or []
-    kept = [i for i, a in enumerate(audio) if _wanted(a.language, languages)]
+    gone = set(profile.get("audio_leave_out") or [])  # e.g. tracks that did not play cleanly last time
+    kept = [i for i, a in enumerate(audio) if _wanted(a.language, languages) and i not in gone]
     if not kept:  # never make a silent film
         kept = list(range(len(audio)))
     convert = profile.get("audio") == "convert_lossless"
@@ -101,7 +102,7 @@ def choose_subtitles(profile: dict, subtitles: Sequence[SubtitleTrack]) -> list[
 def is_selective(profile: dict) -> bool:
     """False when every track is simply copied, as in all built-in profiles."""
     return bool(profile.get("audio_languages") or profile.get("subtitle_languages")
-                or profile.get("audio") == "convert_lossless")
+                or profile.get("audio") == "convert_lossless" or profile.get("audio_leave_out"))
 
 
 def mixdown(channels: int | None) -> tuple[str, int]:

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import freeze
 from ..langcodes import _lang
 from . import dynamic_hdr, find_executable
 from .ffprobe import MediaInfo, ProbeError, hdr_static_metadata, probe
@@ -27,6 +28,8 @@ class VerifyResult:
     checks: list[tuple[str, bool, str]] = field(default_factory=list)
     output_info: MediaInfo | None = None
     warnings: list[str] = field(default_factory=list)
+    # Sound tracks that did not play cleanly while the picture did. The job then waits for the user's choice.
+    track_problems: list[dict] = field(default_factory=list)
 
     def add(self, name: str, ok: bool, detail: str = "") -> None:
         self.checks.append((name, ok, detail))
@@ -108,8 +111,13 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
                  duration_s: float | None = None, register: Callable | None = None,
                  timeout: int = 6 * 3600,
                  progress: Callable[[float, int | None, str], None] | None = None,
-                 hwaccel: str | None = None, fallback_cpu: bool = True) -> tuple[bool, str]:
+                 hwaccel: str | None = None, fallback_cpu: bool = True, maps: list[str] | None = None,
+                 window: tuple[float, float] | None = None, label: str | None = None,
+                 reached: dict | None = None) -> tuple[bool, str]:
     """Decode the file and report any decoder errors.
+
+    ``maps``: which streams, by default the picture and every sound track. ``window``: start and length in seconds
+    instead of ``mode``. ``label`` replaces the progress text. ``reached`` gets ``at``, the last position decoded.
 
     ``full`` decodes everything (slow but thorough). ``sample`` decodes three
     30-second windows (start, middle, end) for quick checks. ``register`` is told
@@ -120,7 +128,9 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
     if not exe:
         return False, "ffmpeg not found"
     windows: list[tuple[float | None, float | None]] = [(None, None)]
-    if mode == "sample" and duration_s and duration_s > 120:
+    if window:
+        windows = [window]
+    elif mode == "sample" and duration_s and duration_s > 120:
         windows = [(0, 30), (duration_s / 2, 30), (max(duration_s - 35, 0), 30)]
     total = sum(length for _, length in windows if length) or duration_s
     began, before = time.monotonic(), 0.0
@@ -128,13 +138,15 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
     def show(seconds: float) -> None:
         if progress and total:
             part, spent = min(1.0, seconds / total), time.monotonic() - began
-            if hwaccel:
-                label = ("Checking the new file with the graphics card" if windows[0][0] is None
+            if label:
+                text = label
+            elif hwaccel:
+                text = ("Checking the new file with the graphics card" if windows[0][0] is None
                          else "Checking three parts of the new file with the graphics card")
             else:
-                label = ("Playing the new file from start to end to find errors" if windows[0][0] is None
-                         else "Playing three parts of the new file to find errors")
-            progress(part, round(spent * (1 - part) / part) if part > 0.005 and spent > 3 else None, label)
+                text = ("Playing the new file from start to end to find errors" if windows[0][0] is None
+                        else "Playing three parts of the new file to find errors")
+            progress(part, round(spent * (1 - part) / part) if part > 0.005 and spent > 3 else None, text)
     show(0)
     errors = []
     for start, length in windows:
@@ -146,12 +158,11 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
         cmd += ["-i", path]
         if length is not None:
             cmd += ["-t", str(length)]
-        cmd += ["-map", "0:V:0", "-map", "0:a?", "-f", "null", "-"]
+        cmd += [*(maps or ["-map", "0:V:0", "-map", "0:a?"]), "-f", "null", "-"]
         with (tempfile.TemporaryFile() as messages,
               subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=messages) as proc):
             late = threading.Event()
-            timer = threading.Timer(timeout, lambda p=proc, late=late: (late.set(), p.kill()))
-            timer.start()
+            timer = freeze.Deadline(proc, timeout, lambda p=proc, late=late: (late.set(), p.kill()))
             if register:
                 register(proc)
             try:
@@ -159,6 +170,8 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
                     key, _, value = line.decode(errors="replace").strip().partition("=")
                     if key == "out_time_us" and value.isdigit():
                         show(before + int(value) / 1e6)
+                        if reached is not None:
+                            reached["at"] = (start or 0) + int(value) / 1e6
                 proc.wait()
             except BaseException:
                 proc.kill()
@@ -176,7 +189,7 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
             errors.append(err[:500] or f"exit {proc.returncode}")
     if errors and hwaccel and fallback_cpu:
         return decode_check(path, ffmpeg, mode, duration_s, register, timeout, progress,
-                            hwaccel=None, fallback_cpu=False)
+                            hwaccel=None, fallback_cpu=False, maps=maps, window=window, label=label, reached=reached)
     return (not errors), "; ".join(errors)
 
 
@@ -244,9 +257,11 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
                   ffmpeg_path: str | None = None, decode_mode: str = "full",
                   source_path: str | None = None, added_subtitles: list[str | None] | None = None,
                   register: Callable | None = None, progress: Callable | None = None,
-                  dynamic: dynamic_hdr.Plan | None = None, hwaccel: str | None = None) -> VerifyResult:
+                  dynamic: dynamic_hdr.Plan | None = None, hwaccel: str | None = None,
+                  audio_sources: list[int] | None = None) -> VerifyResult:
     """``added_subtitles``: languages of the tracks we put after the original subtitles.
-    ``dynamic``: what should be left of Dolby Vision and HDR10+."""
+    ``dynamic``: what should be left of Dolby Vision and HDR10+. ``audio_sources``: for each sound track of the new
+    file, its position among the original's, to compare a damaged one with the original."""
     res = VerifyResult(ok=True)
     try:
         out, _ = probe(output_path, ffprobe_path)
@@ -303,5 +318,65 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
 
     ok, detail = decode_check(output_path, ffmpeg_path, decode_mode, out.duration_s, register,
                               progress=progress, hwaccel=hwaccel)
-    res.add("decodes without errors", ok, detail)
+    problems = None if ok else track_problems(output_path, out, ffmpeg_path, decode_mode, register, progress, hwaccel,
+                                              source_path, audio_sources)
+    if problems:
+        res.add("decodes without errors", True, "the picture plays cleanly; see the sound track problems")
+        for p in problems:
+            p["text"] = problem_text(p)
+        res.track_problems = problems
+        res.warnings += [p["text"] for p in problems]
+    else:
+        res.add("decodes without errors", ok, detail)
     return res
+
+
+def _clock(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def problem_text(p: dict) -> str:
+    """"Sound track 1 (Italian, AC3 5.1) does not play cleanly from about 4:12. The original has the same problem"."""
+    from ..subtitles import LANGUAGE_NAMES
+    what = ", ".join(x for x in (LANGUAGE_NAMES.get(p.get("language") or "", p.get("language")),
+                                 f"{(p.get('codec') or '').upper()} {_layout(p.get('channels'))}".strip()) if x)
+    when = f" from about {_clock(p['at'])}" if p.get("at") is not None else ""
+    same = {True: ". The original has the same problem", False: ". The original plays cleanly there"}.get(
+        p.get("in_original"), "")
+    return f"Sound track {p['track'] + 1} ({what}) does not play cleanly{when}{same}"
+
+
+def _layout(channels: int | None) -> str:
+    return {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}.get(channels or 0, f"{channels} ch" if channels else "")
+
+
+def track_problems(output_path: str, out: MediaInfo, ffmpeg_path: str | None, decode_mode: str,
+                   register: Callable | None, progress: Callable | None, hwaccel: str | None,
+                   source_path: str | None, audio_sources: list[int] | None) -> list[dict] | None:
+    """After a failed decode check: the sound tracks that do not play cleanly, if the picture does.
+
+    None when the picture itself has errors, or when no single track can be blamed; the result then fails as before.
+    ``audio_sources``: for each sound track of the new file, its position among the original's."""
+    picture, _ = decode_check(output_path, ffmpeg_path, decode_mode, out.duration_s, register, progress=progress,
+                              hwaccel=hwaccel, maps=["-map", "0:V:0"], label="Checking the picture on its own")
+    if not picture:
+        return None
+    found = []
+    for i, a in enumerate(out.audio):
+        reached: dict = {}
+        ok, detail = decode_check(output_path, ffmpeg_path, decode_mode, out.duration_s, register, progress=progress,
+                                  maps=["-map", f"0:a:{i}"], reached=reached,
+                                  label=f"Checking sound track {i + 1} of {len(out.audio)} on its own")
+        if ok:
+            continue
+        source = audio_sources[i] if audio_sources and i < len(audio_sources) else i
+        at = reached.get("at")
+        same = None
+        if source_path and at is not None:  # the same moment of the original
+            same = not decode_check(source_path, ffmpeg_path, register=register, maps=["-map", f"0:a:{source}"],
+                                    window=(max(0.0, at - 60), 120), timeout=1800)[0]
+        found.append({"track": i, "source_track": source, "language": a.language, "codec": a.codec,
+                      "channels": a.channels, "title": a.title, "at": at, "detail": detail[:300],
+                      "in_original": same})
+    return found or None

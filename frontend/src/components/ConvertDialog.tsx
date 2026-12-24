@@ -282,7 +282,7 @@ export default function ConvertDialog({ wanted, initialProfile, busy, onStart, o
           {custom && data && !!ids.length && <span className={`max-sm:hidden text-sm tabular-nums ${loading ? 'opacity-50' : ''}`}>{bytes(from)} → about <b>{bytes(to)}</b></span>}
           {data && !!ids.length && removed > 0 && <button type="button" className="flex-1 text-right text-xs text-muted hover:text-fg" title="Show the subtitle choices" onClick={() => document.getElementById('subtitle-choices')?.scrollIntoView({ block: 'center' })}>
             Leaves out {removed} subtitle {removed === 1 ? 'track' : 'tracks'}. <span className="text-accent underline">Change</span></button>}
-          <Button kind="primary" disabled={busy || embedding || loading || !!error || !ids.length || (only !== null && !movie)} onClick={() => loses || pending.length || searching ? setAsking(true) : start()}>{busy ? 'Starting…' : 'Start converting'}</Button>
+          <Button kind="go" big disabled={busy || embedding || loading || !!error || !ids.length || (only !== null && !movie)} onClick={() => loses || pending.length || searching ? setAsking(true) : start()}>{busy ? 'Starting…' : 'Start converting'}</Button>
         </footer>
       </div>
       {asking && (loses || pending.length > 0 || searching) && <ConfirmDialog title={searching ? 'Subtitles are still being found' : pending.length ? 'A subtitle is still being checked' : 'Are you sure you want to remove these subtitles?'} confirmKind="danger" confirmLabel={pending.length || searching ? 'Start anyway' : 'Continue'}

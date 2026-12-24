@@ -23,6 +23,7 @@ type By = keyof typeof BY
 const LEFT: Record<string, { label: string; help: string }> = {
   ...MEANING,
   working: { label: 'In the queue or waiting for your approval', help: 'See the Conversion Queue and Review Required pages.' },
+  kept: { label: 'Marked Don\'t convert', help: 'Hidden on the Movies and TV Shows pages. Choose the Don\'t convert filter there and press Show again to bring one back.' },
   tried: { label: 'Tried before', help: 'You turned down an earlier result with this profile, or it was only a test run. Try another profile above.' },
   dolby_vision: { label: 'Dolby Vision', help: 'Not converted on its own, because this profile would lose the Dolby Vision part. To convert one anyway, tick it on the Movies or TV Shows page and press Convert.' },
   profile: { label: 'Doesn\'t suit the profile', help: 'This profile cannot convert these without losing something. Try another profile above.' },
@@ -74,7 +75,7 @@ export default function Batch() {
   const left = Object.entries(data?.left_out ?? {}).sort((a, b) => b[1] - a[1])
 
   return (
-    <Page title="Batch Convert" actions={<Button kind="primary" disabled={!chosen.length || busy || !current} onClick={() => start({ media_ids: chosen.map(m => m.id) }, profile)}>
+    <Page title="Batch Convert" actions={<Button kind="go" big disabled={!chosen.length || busy || !current} onClick={() => start({ media_ids: chosen.map(m => m.id) }, profile)}>
       <ListPlus size={14} /> Convert {chosen.length} {chosen.length === 1 ? 'video' : 'videos'}…</Button>}>
       <ErrorNote error={error} />
       <p className="text-sm text-muted mb-4">Everything in your libraries that is worth converting, with similar videos together. Untick what you want to leave alone, then press Convert. You choose the quality and format on the next screen, before anything starts.</p>

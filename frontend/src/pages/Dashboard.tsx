@@ -1,16 +1,19 @@
 import { Link } from 'react-router-dom'
-import { api, bytes, formatCodec, formatResolution, type Job, plural, type Stats } from '../api'
+import { api, bytes, FREEZABLE, formatCodec, formatResolution, type Job, plural, type Stats, type SystemStatus } from '../api'
 import EngineSetup from '../components/EngineSetup'
 import JobSteps from '../components/JobSteps'
 import LiveStats from '../components/LiveStats'
 import MovedNotice from '../components/MovedNotice'
-import { Bar, Button, Card, Empty, ErrorNote, Page, Stat } from '../components/ui'
+import PauseControls from '../components/PauseControls'
+import { Badge, Bar, Button, Card, Empty, ErrorNote, Page, Stat } from '../components/ui'
 import { usePoll } from '../components/hooks'
 import { openSetup } from '../components/setupEvent'
 
 export default function Dashboard() {
   const { data: s, error } = usePoll(() => api.get<Stats>('/api/stats'), 5000)
   const { data: active } = usePoll(() => api.get<Job[]>('/api/queue?status=preparing,converting,verifying,replacing'), 2000)
+  const { data: sys, refresh: refreshSys } = usePoll(() => api.get<SystemStatus>('/api/system/status'), 5000)
+  const running = active?.filter(j => FREEZABLE.includes(j.status)).length ?? 0
   const disk = s?.disks?.reduce((a, d) => ({ total: a.total + d.total, used: a.used + d.used, free: a.free + d.free }),
     { total: 0, used: 0, free: 0 })
   return (
@@ -46,8 +49,12 @@ export default function Dashboard() {
           ) : (
             active.map(j => (
               <div key={j.id} className="mb-3">
-                <div className="flex justify-between text-sm mb-1">
-                  <span className="truncate">{j.series && j.season != null && j.episode != null ? `${j.series} S${j.season}E${j.episode}` : j.title}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm mb-1">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="truncate">{j.series && j.season != null && j.episode != null ? `${j.series} S${j.season}E${j.episode}` : j.title}</span>
+                    {sys?.paused_now && FREEZABLE.includes(j.status) && <Badge status="paused" label="Paused" />}
+                  </span>
+                  {FREEZABLE.includes(j.status) && <PauseControls sys={sys} running={running} onChange={refreshSys} />}
                 </div>
                 <JobSteps job={j} />
               </div>

@@ -10,7 +10,6 @@ import contextlib
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -18,7 +17,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import batch, converted, jobs, paths, profiles, replace, scanner, subtracks, tracks
+from . import batch, converted, freeze, jobs, paths, profiles, replace, scanner, subtracks, tracks
 from .db import Database
 from .engines import dynamic_hdr, handbrake, verify
 from .engines.ffprobe import ProbeError, probe
@@ -83,6 +82,8 @@ class WorkerPool:
         self._stop = threading.Event()
         self.paused = threading.Event()
         self.held: str | None = None  # why conversions wait, e.g. someone is watching a video
+        self.frozen = False  # Pause now: running helper programs are frozen where they are
+        self._extractions: dict[int, dynamic_hdr.Extraction] = {}  # read alongside a conversion
         self._encoders: dict[int, subprocess.Popen] = {}
         self._wanted = {"cpu": 0, "gpu": 0}
         self._running = False
@@ -233,10 +234,42 @@ class WorkerPool:
             changed = bool(reason) != bool(self.held)
             self.held = reason
             if changed:
-                for p in self._encoders.values():
-                    _suspend(p, bool(reason))
+                self._freeze_all()
         if changed:
             self.db.event("info", "worker", f"Conversions wait: {reason}" if reason else "Conversions continue")
+
+    def pause_now(self, on: bool) -> None:
+        """Pause processing and freeze the running steps where they are, or continue them from the same point.
+
+        Steps without a helper program, such as saving the new file in place of the original, finish first.
+        If the app closes meanwhile, the step starts again next time."""
+        with self._lock:
+            changed = on != self.frozen
+            self.frozen = on
+            if on:
+                self.paused.set()
+            else:
+                self.paused.clear()
+            self._freeze_all()
+        if changed:
+            self.db.event("info", "worker", "Processing paused now; running steps are frozen" if on
+                          else "Processing continues from where it was paused")
+
+    def _frozen_if_paused(self, p) -> None:
+        with self._lock:
+            if self.frozen:
+                _suspend(p, True)
+
+    def _wants_frozen(self, jid: int, p) -> bool:
+        return self.frozen or (bool(self.held) and self._encoders.get(jid) is p)
+
+    def _freeze_all(self) -> None:
+        """Bring every helper program in line with Pause now and the hold. Called with the lock held."""
+        for jid, p in self._procs.items():
+            _suspend(p, self._wants_frozen(jid, p))
+        for ex in self._extractions.values():
+            for p in list(ex._procs):
+                _suspend(p, self.frozen)
 
     def stop(self) -> None:
         """End running conversions. Their jobs keep their status, so the next start queues them again."""
@@ -425,6 +458,8 @@ class WorkerPool:
         media = self.db.one("SELECT * FROM media_files WHERE id=?", (job["media_id"],))
         lib = self.db.one("SELECT * FROM libraries WHERE id=?", (media["library_id"],))
         prof = profiles.get(job["profile"], self.db)
+        if job.get("audio_leave_out"):  # sound tracks the user chose to leave out after a check found problems
+            prof = {**prof, "audio_leave_out": json.loads(job["audio_leave_out"])}
         src = media["path"]
         paths.ensure_within(src, lib["root_path"])
         self._check_cancelled(jid)
@@ -553,8 +588,11 @@ class WorkerPool:
 
         # 4-5. convert
         jobs.begin_step(self.db, jid, "convert")
-        extraction = dynamic_hdr.Extraction(src, dyn.found, tmp_root / f"job-{jid}-hdr", self.ffmpeg_path) \
-            if dyn.how == "inject" else None
+        extraction = dynamic_hdr.Extraction(src, dyn.found, tmp_root / f"job-{jid}-hdr", self.ffmpeg_path,
+                                            on_start=self._frozen_if_paused) if dyn.how == "inject" else None
+        if extraction:
+            with self._lock:
+                self._extractions[jid] = extraction
 
         def convert(decoder: str | None, split: bool = False) -> None:
             cmd = handbrake.build_command(self.hb.path, src, str(out), prof, enc, src_info, decoder,
@@ -596,6 +634,8 @@ class WorkerPool:
                 self._put_back(jid, extraction, out, show, log)
         finally:
             if extraction:
+                with self._lock:
+                    self._extractions.pop(jid, None)
                 extraction.stop()
                 shutil.rmtree(extraction.folder, ignore_errors=True)
         tag = converted.tag_value(prof["name"])
@@ -645,7 +685,8 @@ class WorkerPool:
                                    decode_mode=self.setting("decode_check", "full"), source_path=src,
                                    added_subtitles=[o.language for o in added],
                                    register=lambda p: self._register(jid, p), progress=show, dynamic=dyn,
-                                   hwaccel=verify_hw)
+                                   hwaccel=verify_hw,
+                                   audio_sources=[c.index for c in tracks.choose_audio(prof, src_info.audio)])
         self._check_cancelled(jid)
         log("Verification: " + res.summary())
         out_size = out.stat().st_size
@@ -681,6 +722,10 @@ class WorkerPool:
         if subtitle_warning:
             res.warnings.append(subtitle_warning)
             if automatic:
+                mode = "manual_approval"
+        if res.track_problems:  # the user decides: approve anyway, or convert again without those tracks
+            self.db.execute("UPDATE jobs SET track_problems=? WHERE id=?", (json.dumps(res.track_problems), jid))
+            if mode != "dry_run":
                 mode = "manual_approval"
         if saved <= 0:
             res.warnings.append("No space saved. Compare both files before approving.")
@@ -932,6 +977,8 @@ class WorkerPool:
             else:
                 self._procs.pop(jid, None)
             stop = proc and (jid in self._cancel or jid in self._skip or self._stop.is_set())
+            if proc and not stop and self.frozen:
+                _suspend(proc, True)
         if stop:
             _terminate(proc)
 
@@ -941,7 +988,7 @@ class WorkerPool:
         if self._stop.is_set():
             raise RuntimeError("the app was stopped")
 
-    def _run_sample_clip(self, jid: int, cmd: list[str], timeout: int = 180) -> None:
+    def _run_sample_clip(self, jid: int, cmd: list[str], timeout: int = 600) -> None:
         kwargs: dict = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
         if sys.platform == "win32":
             kwargs["creationflags"] = 0x00004000 | 0x08000000  # BELOW_NORMAL_PRIORITY | CREATE_NO_WINDOW
@@ -951,19 +998,18 @@ class WorkerPool:
         with self._lock:
             self._procs[jid] = self._encoders[jid] = proc
             stop = jid in self._cancel or self._stop.is_set()
-            if self.held and not stop:
+            if (self.held or self.frozen) and not stop:
                 _suspend(proc, True)
         if stop:
             _terminate(proc)
+        late = threading.Event()
+        timer = freeze.Deadline(proc, timeout, lambda: (late.set(), proc.kill()))  # paused time does not count
         try:
-            try:
-                _, stderr = proc.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired as e:
-                _terminate(proc)
-                with contextlib.suppress(Exception):
-                    proc.communicate(timeout=5)
-                raise RuntimeError(f"sample clip timed out after {timeout}s") from e
+            _, stderr = proc.communicate()
+            if late.is_set():
+                raise RuntimeError(f"sample clip timed out after {timeout}s")
         finally:
+            timer.cancel()
             with self._lock:
                 self._encoders.pop(jid, None)
                 self._procs.pop(jid, None)
@@ -1058,7 +1104,7 @@ class WorkerPool:
         with self._lock:
             self._procs[jid] = self._encoders[jid] = proc
             stop = jid in self._cancel or self._stop.is_set()
-            if self.held and not stop:
+            if (self.held or self.frozen) and not stop:
                 _suspend(proc, True)
         if stop:
             _terminate(proc)
@@ -1100,20 +1146,12 @@ class WorkerPool:
 
 def _suspend(p: subprocess.Popen, on: bool) -> None:
     """Freeze or continue a process. It keeps its memory and progress."""
-    if p.poll() is not None:
-        return
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-        ntdll = ctypes.WinDLL("ntdll")
-        f = ntdll.NtSuspendProcess if on else ntdll.NtResumeProcess
-        f.argtypes = [wintypes.HANDLE]
-        f(int(p._handle))
-    else:
-        p.send_signal(signal.SIGSTOP if on else signal.SIGCONT)
+    freeze.set_frozen(p, on)
 
 
 def _terminate(p: subprocess.Popen) -> None:
+    with contextlib.suppress(Exception):  # a frozen program would not see the request to end
+        freeze.set_frozen(p, False)
     try:
         p.terminate()
         p.wait(timeout=10)

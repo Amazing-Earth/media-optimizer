@@ -35,7 +35,7 @@ from .worker import WorkerPool, _remove, _terminate
 
 IDLE_WAIT_SECONDS = 5.0
 BUSY_WAIT_SECONDS = 3.0
-CLIP_TIMEOUT_SECONDS = 180
+CLIP_TIMEOUT_SECONDS = 600
 
 
 def _info_from_media(media: dict, ffprobe_path: str | None) -> MediaInfo:
@@ -207,7 +207,7 @@ class LibrarySampler:
             f"AND duration_s >= {handbrake.SAMPLE_MIN_DURATION_S} "
             "AND status NOT IN ('queued','preparing','converting','verifying',"
             "'review_required','replacing','completed') "
-            "AND converted_at IS NULL AND converted_copy=0 AND size_bytes >= ? "
+            "AND converted_at IS NULL AND converted_copy=0 AND keep_as_is=0 AND size_bytes >= ? "
             "AND (sample_profile IS NULL OR sample_profile <> ? "
             "OR (sample_size_bytes IS NULL AND sample_error IS NULL))"
         )
@@ -503,7 +503,7 @@ class LibrarySampler:
                 f"AND duration_s >= {handbrake.SAMPLE_MIN_DURATION_S} "
                 "AND status NOT IN ('queued','preparing','converting','verifying',"
                 "'review_required','replacing','completed') "
-                "AND converted_at IS NULL AND converted_copy=0 AND size_bytes >= ?",
+                "AND converted_at IS NULL AND converted_copy=0 AND keep_as_is=0 AND size_bytes >= ?",
                 (lib["profile"], lib["profile"], lib["id"], lib["min_size_bytes"]))
             libs_out.append({
                 "library_id": lib["id"],

@@ -32,17 +32,19 @@ export function Stat({ label, value, hint, tone }: { label: string; value: React
   )
 }
 
-export function Button({ children, onClick, kind = 'default', disabled, title, type = 'button' }: {
-  children: ReactNode; onClick?: () => void; kind?: 'default' | 'primary' | 'danger' | 'highlight' | 'soft'; disabled?: boolean
-  title?: string; type?: 'button' | 'submit'
+export function Button({ children, onClick, kind = 'default', disabled, title, type = 'button', big }: {
+  children: ReactNode; onClick?: () => void; kind?: 'default' | 'primary' | 'danger' | 'highlight' | 'soft' | 'go' | 'caution'
+  disabled?: boolean; title?: string; type?: 'button' | 'submit'; big?: boolean
 }) {
   const k = kind === 'primary' ? 'bg-accent text-white border-accent hover:opacity-90'
     : kind === 'highlight' ? 'bg-warn text-black border-warn font-medium hover:opacity-90'
     : kind === 'soft' ? 'border-accent/60 bg-accent/10 text-accent font-medium hover:bg-accent/20'
+    : kind === 'go' ? 'bg-good text-black border-good font-medium hover:opacity-90'
+    : kind === 'caution' ? 'border-warn/70 bg-warn/15 text-warn font-medium hover:bg-warn/25'
     : kind === 'danger' ? 'border-bad text-bad hover:bg-bad/10' : 'border-line hover:bg-panel2'
   return (
     <button type={type} title={title} disabled={disabled} onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-md border text-sm disabled:opacity-40 ${k}`}>
+      className={`inline-flex items-center gap-1.5 rounded-md border disabled:opacity-40 ${big ? 'px-5 h-9 text-[15px]' : 'px-3 h-8 text-sm'} ${k}`}>
       {children}
     </button>
   )
@@ -56,7 +58,7 @@ const STATUS_TONE: Record<string, string> = {
   not_found: 'bg-panel2 text-muted', synced: 'bg-good/15 text-good', in_sync: 'bg-good/15 text-good', syncing: 'bg-accent/25 text-accent',
   applying: 'bg-warn/20 text-warn', reported: 'bg-accent/15 text-accent',
   dolby_vision: 'bg-warn/20 text-warn', profile: 'bg-warn/20 text-warn', unreadable: 'bg-bad/15 text-bad',
-  cancelled: 'bg-panel2 text-muted', discovered: 'bg-panel2 text-muted',
+  cancelled: 'bg-panel2 text-muted', discovered: 'bg-panel2 text-muted', paused: 'bg-warn/20 text-warn',
 }
 export function Badge({ status, label }: { status: string; label?: string }) {
   return <span className={`inline-block px-2 py-0.5 rounded text-xs whitespace-nowrap ${STATUS_TONE[status] ?? 'bg-panel2'}`}>

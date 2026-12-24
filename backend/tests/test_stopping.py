@@ -18,7 +18,7 @@ def test_stopping_requeues_the_running_job(app_env, library, monkeypatch, phase)
     app, client, _ = _setup(app_env, library)
     pool, m = app.state.pool, _media(client, "Test Movie")
     if phase == "verifying":  # a check that would run for a minute
-        def slow(path, ffmpeg, mode, duration, register, progress):
+        def slow(path, ffmpeg, mode, duration, register, progress, **_kw):
             p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             register(p)
             p.wait()

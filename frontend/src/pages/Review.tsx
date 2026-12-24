@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, X } from 'lucide-react'
+import { Check, Cpu, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Job, mediaName, plural } from '../api'
@@ -8,6 +8,32 @@ import { JobList } from './Queue'
 import { useKeepOriginals, usePoll } from '../components/hooks'
 
 const URL = '/api/queue?status=review_required'
+
+/** Conversions on the graphics card whose result failed its check. The processor may give one that passes. */
+function GpuFailures() {
+  const { data, refresh } = usePoll(() => api.get<Job[]>('/api/jobs/gpu-failures'), 10000)
+  const [busy, setBusy] = useState<number | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  if (!data?.length) return null
+  const act = (id: number, path: string) => {
+    setBusy(id)
+    setErr(null)
+    api.post(path).then(refresh).catch((e: Error) => setErr(e.message)).finally(() => setBusy(null))
+  }
+  return <section className="mb-4 rounded-lg border border-bad/40 bg-bad/10 p-3 text-sm" aria-label="Failed on the graphics card">
+    <h2 className="font-medium text-bad flex items-center gap-1.5 mb-1"><TriangleAlert size={15} /> {data.length === 1 ? 'A conversion on the graphics card failed its check' : `${data.length} conversions on the graphics card failed their check`}</h2>
+    <p className="text-muted mb-2">The originals are untouched and the failed copies were deleted. The processor is slower but sometimes gives a result that passes.</p>
+    <ErrorNote error={err} />
+    <ul className="divide-y divide-line">{data.map(j => <li key={j.id} className="py-2 flex flex-wrap items-center gap-3">
+      <div className="flex-1 min-w-52">
+        <div className="font-medium">{mediaName(j)}</div>
+        <div className="text-xs text-muted break-words line-clamp-2" title={j.message ?? ''}>{(j.message ?? '').replace('Verification failed. Original kept. ', '')}</div>
+      </div>
+      <Button kind="primary" disabled={busy !== null} title="Queue it again, converted and read by the processor this time" onClick={() => act(j.id, `/api/jobs/${j.id}/retry?hardware=cpu`)}><Cpu size={14} /> Try again with the processor</Button>
+      <Button disabled={busy !== null} title="Leave it in History only" onClick={() => act(j.id, `/api/jobs/${j.id}/hide-gpu-failure`)}><X size={14} /> Hide</Button>
+    </li>)}</ul>
+  </section>
+}
 
 export default function Review() {
   // A job leaves Review as soon as saving begins. Keep the request visible until it finishes.
@@ -88,6 +114,7 @@ export default function Review() {
         <p key={id} role="status" className="mb-3 text-sm text-accent">#{id} · {label}… Large files can take several minutes. <Link className="underline" to="/queue">View queue</Link></p>)}
       {rows?.some(j => j.message?.includes('\nWarnings: ')) &&
         <p className="mb-3 text-sm text-warn">Approve all skips items with warnings. Review those individually.</p>}
+      <GpuFailures />
       <JobList reviewActions={reviewActions} url={URL} mode="review" jobsData={{ data: rows, error, refresh }} />
       {selection && (
         <ConfirmDialog

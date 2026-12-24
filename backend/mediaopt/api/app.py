@@ -200,6 +200,18 @@ class AccountIn(BaseModel):
     password: SecretStr = Field(min_length=1, max_length=500)
 
 
+class KeepAsIsIn(BaseModel):
+    media_ids: list[int] = Field(default_factory=list, max_length=20000)
+    series: str | None = None
+    season: int | None = None
+    library_id: int | None = None
+    keep: bool = True
+
+
+class AgainWithoutIn(BaseModel):
+    tracks: list[int] | None = Field(None, max_length=64)
+
+
 class MoveIn(BaseModel):
     before_job_id: int | None = None
     priority: int | None = None
@@ -314,7 +326,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "data_dir": str(settings.data_dir),
             "service": settings.is_service, "can_open_files": opener.available(settings),
             "workers_running": settings.start_workers and not pool.paused.is_set(),
-            "paused": pool.paused.is_set(), "held": pool.held, "in_schedule": pool._in_schedule(),
+            "paused": pool.paused.is_set(), "paused_now": pool.frozen, "held": pool.held,
+            "in_schedule": pool._in_schedule(),
             "ui_hash": ui_hash,
             "updates": releases.status(),
             "counts": {
@@ -501,9 +514,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return load.history()
 
     @app.post("/api/system/pause")
-    def pause(paused: bool = True):
-        pool.paused.set() if paused else pool.paused.clear()
-        return {"paused": pool.paused.is_set()}
+    def pause(paused: bool = True, now: bool = False):
+        """Pause after the running videos, or ``now``: freeze them where they are. Resuming continues both."""
+        if paused and now:
+            pool.pause_now(True)
+        elif paused:
+            pool.paused.set()
+        else:
+            pool.pause_now(False)
+        return {"paused": pool.paused.is_set(), "paused_now": pool.frozen}
 
     @app.get("/api/events")
     def events(limit: int = Query(200, ge=1, le=2000)):
@@ -720,7 +739,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, f"sort must be one of {sorted(SORTS)}")
         col = col.format(estimate=estimate, percent=percent)
         where, params = list(base_where), list(base_params)
-        if status is not None:
+        where.append(f"m.keep_as_is={int(status == 'kept')}")  # Don't convert: shown only on their own
+        if status is not None and status != "kept":
             if status == "dolby_vision":
                 where.append("m.status='needs_review' AND m.hdr LIKE 'DV%'")
             else:
@@ -729,18 +749,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 params += sts
         bw = " AND ".join(base_where)
         w = " AND ".join(where)
+        shown = "m.keep_as_is=0 AND"  # Don't convert: counted only on their own
         counts_row = db.one(
-            f"SELECT COUNT(*) AS all_count, "
-            f"COALESCE(SUM(CASE WHEN m.status='eligible' THEN 1 ELSE 0 END), 0) AS eligible, "
-            f"COALESCE(SUM(CASE WHEN m.status='needs_review' AND m.hdr LIKE 'DV%' "
+            f"SELECT COALESCE(SUM(1 - m.keep_as_is), 0) AS all_count, COALESCE(SUM(m.keep_as_is), 0) AS kept, "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='eligible' THEN 1 ELSE 0 END), 0) AS eligible, "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='needs_review' AND m.hdr LIKE 'DV%' "
             f"THEN 1 ELSE 0 END), 0) AS dolby_vision, "
-            f"COALESCE(SUM(CASE WHEN m.status='needs_review' THEN 1 ELSE 0 END), 0) AS needs_review, "
-            f"COALESCE(SUM(CASE WHEN m.status='skipped' THEN 1 ELSE 0 END), 0) AS skipped, "
-            f"COALESCE(SUM(CASE WHEN m.status IN ('queued','preparing','converting','verifying','replacing') "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='needs_review' THEN 1 ELSE 0 END), 0) AS needs_review, "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='skipped' THEN 1 ELSE 0 END), 0) AS skipped, "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status IN ('queued','preparing','converting','verifying','replacing') "
             f"THEN 1 ELSE 0 END), 0) AS queued, "
-            f"COALESCE(SUM(CASE WHEN m.status='review_required' THEN 1 ELSE 0 END), 0) AS review_required, "
-            f"COALESCE(SUM(CASE WHEN m.status='completed' THEN 1 ELSE 0 END), 0) AS completed, "
-            f"COALESCE(SUM(CASE WHEN m.status='failed' THEN 1 ELSE 0 END), 0) AS failed "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='review_required' THEN 1 ELSE 0 END), 0) AS review_required, "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='completed' THEN 1 ELSE 0 END), 0) AS completed, "
+            f"COALESCE(SUM(CASE WHEN {shown} m.status='failed' THEN 1 ELSE 0 END), 0) AS failed "
             f"FROM {tables} WHERE {bw}",
             base_params,
         )
@@ -754,6 +775,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "review_required": counts_row["review_required"] if counts_row else 0,
             "completed": counts_row["completed"] if counts_row else 0,
             "failed": counts_row["failed"] if counts_row else 0,
+            "kept": counts_row["kept"] if counts_row else 0,
         }
         total = db.one(f"SELECT COUNT(*) n FROM {tables} WHERE {w}", params)
         rows = db.query(
@@ -761,7 +783,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             f"m.size_bytes, {estimate} AS est_size_bytes, {previous} AS last_output_size, "
             f"m.container, m.duration_s, m.bitrate, m.video_codec, m.width, m.height, "
             f"m.resolution, m.fps, m.bit_depth, m.hdr, m.audio_codecs, m.audio_count, m.subtitle_count, "
-            f"m.chapter_count, m.status, m.optimized_profile, m.nlink, m.probe_error, "
+            f"m.chapter_count, m.status, m.keep_as_is, m.optimized_profile, m.nlink, m.probe_error, "
             f"m.converted_at, m.converted_with, m.converted_copy, "
             f"m.sample_profile, m.sample_size_bytes, m.sample_fps, m.sample_at, l.profile AS library_profile, "
             # Has subtitles, but none in a plain text format.
@@ -808,17 +830,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                              "WHERE media_id=? ORDER BY id DESC", (media_id,))
         return m
 
+    @app.post("/api/media/keep-as-is")
+    def keep_as_is(body: KeepAsIsIn):
+        """Don't convert: hide videos from the lists and never queue them by themselves. Nothing is deleted."""
+        ids = _selected(db, body)
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            db.execute(f"UPDATE media_files SET keep_as_is=? WHERE id IN ({','.join('?' * len(part))})",
+                       (int(body.keep), *part))
+        return {"ok": True, "count": len(ids)}
+
     @app.get("/api/tv/series")
     def tv_series(library_id: int | None = None):
         where, params = "m.missing=0 AND l.kind='tv'", []
         if library_id:
             where += " AND m.library_id=?"
             params.append(library_id)
-        return db.query(
+        rows = db.query(
             f"SELECT m.series, COUNT(DISTINCT m.season) seasons, COUNT(*) episodes, SUM(m.size_bytes) size_bytes, "
-            f"SUM(CASE WHEN m.status='eligible' THEN m.size_bytes - m.est_size_bytes ELSE 0 END) est_savings_bytes "
-            f"FROM media_files m JOIN libraries l ON l.id=m.library_id WHERE {where} "
+            f"SUM(CASE WHEN m.status='eligible' AND m.keep_as_is=0 THEN m.size_bytes - m.est_size_bytes ELSE 0 END) "
+            f"est_savings_bytes FROM media_files m JOIN libraries l ON l.id=m.library_id WHERE {where} "
             f"GROUP BY m.series ORDER BY size_bytes DESC", params)
+        times = batch.series_times(db, where, params)
+        for r in rows:
+            t = times.get(r["series"]) or {"seconds": None, "measured": 0, "episodes": 0}
+            r.update(est_seconds=t["seconds"], to_convert=t["episodes"], measured=t["measured"])
+        return rows
 
     @app.get("/api/stats")
     def stats():
@@ -953,6 +990,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             _check_profile(db, profile)
         return batch.plan(db, profile, library_id)
 
+    @app.get("/api/jobs/gpu-failures")
+    def gpu_failures():
+        """Conversions on the graphics card whose result failed its check: the Review page offers the processor."""
+        return jobs.gpu_failures(db, pool.setting("hidden_gpu_failures", []))
+
     @app.get("/api/jobs/{job_id}")
     def job(job_id: int):
         j = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
@@ -997,10 +1039,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, str(e)) from e
         return {"ok": True}
 
+    @app.post("/api/jobs/{job_id}/hide-gpu-failure")
+    def hide_gpu_failure(job_id: int):
+        _set(db, "hidden_gpu_failures", [*pool.setting("hidden_gpu_failures", []), job_id][-500:])
+        return {"ok": True}
+
     @app.post("/api/jobs/{job_id}/retry")
-    def retry(job_id: int):
+    def retry(job_id: int, hardware: Literal["cpu"] | None = None):
         try:
-            jobs.retry(db, job_id)
+            jobs.retry(db, job_id, hardware)
         except jobs.QueueError as e:
             raise HTTPException(409, str(e)) from e
         return {"ok": True}
@@ -1031,6 +1078,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(409, str(e)) from e
             raise HTTPException(500, f"replacement failed: {e}") from e
         return r
+
+    @app.post("/api/jobs/{job_id}/again-without")
+    def again_without(job_id: int, body: AgainWithoutIn):
+        """Dismiss a result whose sound tracks did not all play cleanly, and convert again without the chosen ones
+        (positions among the original's sound tracks; by default every track with a problem)."""
+        j = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
+        if not j or j["status"] != "review_required":
+            raise HTTPException(409, "job is not awaiting approval")
+        problems = json.loads(j["track_problems"]) if j["track_problems"] else []
+        leave = body.tracks if body.tracks is not None else [p["source_track"] for p in problems]
+        media = db.one("SELECT probe_json FROM media_files WHERE id=?", (j["media_id"],))
+        count = len((json.loads(media["probe_json"] or "null") or {}).get("audio") or [])
+        gone = {*(json.loads(j["audio_leave_out"]) if j["audio_leave_out"] else []), *leave}
+        if not leave or len(gone) >= count:
+            raise HTTPException(409, "that would leave the video without sound")
+        if not pool.discard_review(job_id, "rejected"):
+            raise HTTPException(409, "job is not awaiting approval")
+        try:
+            new = jobs.again_without(db, j, leave)
+        except jobs.QueueError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True, "job_id": new}
 
     @app.post("/api/jobs/{job_id}/reject")
     def reject(job_id: int):
@@ -1270,7 +1339,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-def _selected(db: Database, body: EnqueueIn | SubtitleSyncIn, only_eligible: bool = False) -> list[int]:
+def _selected(db: Database, body: "EnqueueIn | SubtitleSyncIn | KeepAsIsIn", only_eligible: bool = False) -> list[int]:
     """Media ids named directly, plus those matched by series, season or library."""
     ids = list(body.media_ids)
     if body.series or body.library_id:
@@ -1281,7 +1350,7 @@ def _selected(db: Database, body: EnqueueIn | SubtitleSyncIn, only_eligible: boo
                 where.append(f"{col}=?")
                 params.append(val)
         if only_eligible:
-            where.append("status='eligible'")
+            where.append("status='eligible' AND keep_as_is=0")
         ids += [r["id"] for r in db.query(f"SELECT id FROM media_files WHERE {' AND '.join(where)}", params)]
     if not ids:
         raise HTTPException(400, "nothing selected")

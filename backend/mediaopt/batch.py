@@ -65,6 +65,8 @@ def plan(db: Database, profile_key: str | None = None, library_id: int | None = 
         prof = chosen[lib["id"]]
         if m["status"] in jobs.ACTIVE:
             left["working"] += 1
+        elif m["keep_as_is"]:
+            left["kept"] += 1
         elif converted.describe(m, ending):
             left["converted"] += 1
         elif (m["id"], prof["key"], m["size_bytes"], m["mtime_ns"]) in turned_down \
@@ -130,6 +132,40 @@ def past_speeds(db: Database) -> dict[tuple[str, str, str], float]:
         if "-e" in cmd and "--encoder-preset" in cmd:
             seen[cmd[cmd.index("-e") + 1], cmd[cmd.index("--encoder-preset") + 1], r["resolution"]].append(r["fps"])
     return {k: sum(v) / len(v) for k, v in seen.items()}
+
+
+def series_times(db: Database, where: str, params: list) -> dict[str, dict]:
+    """Rough time to convert each series' episodes that are worth it, one after another.
+
+    Episodes with a size test of the library's profile use its measured speed. The others use the speed measured
+    for other episodes of the series at the same picture size, then any in the series, then earlier conversions
+    here at that picture size. ``measured`` counts the episodes with their own test; ``seconds`` is None when no
+    speed is known for some of them."""
+    by_size: dict[str, list[float]] = defaultdict(list)
+    for (_, _, res), fps in past_speeds(db).items():
+        by_size[res].append(fps)
+    rows = db.query(f"SELECT m.series, m.resolution, m.duration_s, m.fps, "
+                    f"CASE WHEN m.sample_profile=l.profile THEN m.sample_fps END AS speed "
+                    f"FROM media_files m JOIN libraries l ON l.id=m.library_id "
+                    f"WHERE {where} AND m.status='eligible' AND m.keep_as_is=0", params)
+    found: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["speed"]:
+            found[r["series"]][r["resolution"]].append(r["speed"])
+            found[r["series"]]["*"].append(r["speed"])
+    out: dict[str, dict] = {}
+    for r in rows:
+        t = out.setdefault(r["series"], {"seconds": 0.0, "measured": 0, "episodes": 0})
+        t["episodes"] += 1
+        t["measured"] += bool(r["speed"])
+        here = found[r["series"]]
+        known = here.get(r["resolution"]) or here.get("*") or by_size.get(r["resolution"])
+        speed = r["speed"] or (sum(known) / len(known) if known else None)
+        if t["seconds"] is not None:
+            t["seconds"] = t["seconds"] + (r["duration_s"] or 0) * (r["fps"] or 24) / speed if speed else None
+    for t in out.values():
+        t["seconds"] = round(t["seconds"]) if t["seconds"] is not None else None
+    return out
 
 
 def _count_tracks(info: dict, m: dict, found: list, kept: list[int], choice: dict, library: str, prof: dict) -> None:
@@ -217,6 +253,8 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
         reason = None
         if m["status"] in jobs.ACTIVE:
             reason = "already in the queue or waiting for approval"
+        elif m["keep_as_is"]:
+            reason = "marked Don't convert"
         elif not prof.get("convert", True):
             reason = "the profile of the library does not convert"
         elif m["probe_error"]:

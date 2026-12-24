@@ -238,6 +238,17 @@ MIGRATIONS: list[str] = [
     ALTER TABLE media_files ADD COLUMN sample_at TEXT;
     ALTER TABLE media_files ADD COLUMN sample_error TEXT;
     """,
+    # 16: find a video's subtitles without reading them all (newer SQLite no longer builds this index on the fly),
+    # and sound tracks that did not play cleanly, and the ones to leave out when converting again
+    """
+    CREATE INDEX IF NOT EXISTS ix_subtitles_media ON subtitles(media_id);
+    ALTER TABLE jobs ADD COLUMN track_problems TEXT;
+    ALTER TABLE jobs ADD COLUMN audio_leave_out TEXT;
+    """,
+    # 17: "Don't convert": the video stays in the library but is hidden from the lists and never queued by itself.
+    """
+    ALTER TABLE media_files ADD COLUMN keep_as_is INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

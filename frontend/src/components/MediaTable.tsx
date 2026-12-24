@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Captions, ChevronLeft, ChevronRight, ListPlus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Captions, ChevronLeft, ChevronRight, Eye, EyeOff, ListPlus, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import {
   api, bytes, duration, formatAudioSummary, formatCodec, formatResolution,
@@ -31,6 +31,7 @@ const CHIPS: FilterChip[] = [
   { value: 'review_required', label: 'Waiting for approval', countKey: 'review_required' },
   { value: 'completed', label: 'Converted here', countKey: 'completed' },
   { value: 'failed', label: 'Failed', countKey: 'failed' },
+  { value: 'kept', label: 'Don\'t convert', countKey: 'kept' },
 ]
 
 type Col = { key: string; label: string; sort?: string; render: (m: Media) => ReactNode; right?: boolean }
@@ -82,7 +83,7 @@ const MOVIE_COLS: Col[] = [
         {m.last_output_size != null
           ? <div className="text-xs text-muted">Last run</div>
           : m.sampled
-            ? <div className="text-xs text-muted"><Hint text={`Measured by 2×10s sample${m.sample_fps ? ` at ${m.sample_fps} fps` : ''}${est ? ` · estimated convert time ${est}` : ''}.`}><span className="inline-block">Sampled{est ? ` · ${est}` : ''}</span></Hint></div>
+            ? <div className="text-xs text-muted"><Hint text={`Measured by 2×30s sample${m.sample_fps ? ` at ${m.sample_fps} fps` : ''}${est ? ` · estimated convert time ${est}` : ''}.`}><span className="inline-block">Sampled{est ? ` · ${est}` : ''}</span></Hint></div>
             : null}
       </div>
     },
@@ -157,6 +158,19 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
   }
 
   const { start, msg, setMsg, notice, busy } = useQueueVideos(() => { setSel(new Set()); refresh() })
+  const kept = status === 'kept'
+  const keepAsIs = async (ids: number[]) => {
+    try {
+      await api.post('/api/media/keep-as-is', { media_ids: ids, keep: !kept })
+      setMsg(kept ? `${plural(ids.length, 'video')} shown again` : `${plural(ids.length, 'video')} hidden. Find ${ids.length === 1 ? 'it' : 'them'} under Don't convert.`)
+      setSel(new Set())
+      setDetailId(null)
+      refresh()
+    } catch (e) { setMsg(String((e as Error).message)) }
+  }
+  const keepButton = (ids: number[], disabled = false) => kept
+    ? <Button disabled={disabled} onClick={() => keepAsIs(ids)} title="Show it in the lists again, so it can be converted"><Eye size={14} /> Show again</Button>
+    : <Button kind="caution" disabled={disabled} onClick={() => keepAsIs(ids)} title="Keep the file as it is: hide it from these lists and never convert it by itself. Nothing is deleted."><EyeOff size={14} /> Don't convert</Button>
   const syncSubs = async (ids: number[]) => {
     try { setMsg(await syncSubtitles({ media_ids: ids })); setSel(new Set()) }
     catch (e) { setMsg(String((e as Error).message)) }
@@ -215,9 +229,10 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
         <Button disabled={!sel.size} onClick={() => syncSubs([...sel])} title="Match subtitle timing to the speech in the video">
           <Captions size={14} /> Sync subtitles
         </Button>
-        <Button kind="primary" disabled={!sel.size || busy} onClick={() => start({ media_ids: [...sel] })}>
-          <ListPlus size={14} /> Convert {sel.size || ''}…
-        </Button>
+        {keepButton([...sel], !sel.size)}
+        {!kept && <Button kind="go" big disabled={!sel.size || busy} onClick={() => start({ media_ids: [...sel] })}>
+          <ListPlus size={15} /> Convert {sel.size || ''}…
+        </Button>}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 mb-3" role="group" aria-label="Filter by status">
@@ -243,10 +258,11 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
 
       {movies && <p className="text-xs text-muted mb-3">
         Savings use the library profile. “Last run” shows a previous result for the same file and profile.
-        “Sampled” shows a measured 2×10s sample result and estimated convert time.
+        “Sampled” shows a measured 2×30s sample result and estimated convert time.
         Other values are estimates. {minimum !== '' && 'Movies without an estimate are hidden. '}
         This filter never discards a conversion.
       </p>}
+      {kept && <p className="text-xs text-muted mb-3">These files stay as they are. They are hidden from the other lists and never converted by themselves. Nothing was deleted. Press Show again to bring one back.</p>}
       {showSampler && sampler && (
         <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs">
           <div className="min-w-0 flex-1">
@@ -346,9 +362,10 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={() => setSel(new Set())}><X size={14} /> Clear</Button>
             <Button onClick={() => syncSubs([...sel])}><Captions size={14} /> Sync subtitles</Button>
-            <Button kind="primary" disabled={busy} onClick={() => start({ media_ids: [...sel] })}>
-              <ListPlus size={14} /> Convert {sel.size}…
-            </Button>
+            {keepButton([...sel])}
+            {!kept && <Button kind="go" big disabled={busy} onClick={() => start({ media_ids: [...sel] })}>
+              <ListPlus size={15} /> Convert {sel.size}…
+            </Button>}
           </div>
         </div>
       )}
@@ -360,6 +377,7 @@ export default function MediaTable({ params, firstColumn }: { params: Record<str
           onClose={() => setDetailId(null)}
           onConvert={m => start({ media_ids: [m.id] })}
           onSyncSubtitles={m => syncSubs([m.id])}
+          keepButton={keepButton([detailMedia.id])}
         />
       )}
     </div>

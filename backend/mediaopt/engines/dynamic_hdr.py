@@ -138,8 +138,10 @@ class Extraction:
 
     It runs beside the conversion, which is limited by the encoder, so reading the file twice costs no extra time.
     """
-    def __init__(self, source: str, found: Dynamic, folder: Path, ffmpeg_path: str | None = None):
+    def __init__(self, source: str, found: Dynamic, folder: Path, ffmpeg_path: str | None = None,
+                 on_start: Callable[[subprocess.Popen], None] | None = None):
         self.source, self.found, self.folder = source, found, folder
+        self._on_start = on_start  # e.g. to freeze it at once while processing is paused
         self.ffmpeg = find_executable("ffmpeg", ffmpeg_path)
         self.rpu = folder / "rpu.bin" if found.dv_profile is not None else None
         self.plus = folder / "hdr10plus.json" if found.plus else None
@@ -162,6 +164,8 @@ class Extraction:
     def _start(self, cmd: list[str], log, **pipes) -> subprocess.Popen:
         p = subprocess.Popen(cmd, stderr=log, **pipes, **_QUIET)
         self._procs.append(p)
+        if self._on_start:
+            self._on_start(p)
         return p
 
     def _run(self) -> None:

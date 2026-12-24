@@ -363,7 +363,7 @@ def library_stats(db: Database, library_id: int | None = None) -> dict:
     total = db.one(f"SELECT COUNT(*) n, COALESCE(SUM(size_bytes),0) s FROM media_files {where}", params)
     est = db.one(
         f"SELECT COALESCE(SUM(size_bytes - est_size_bytes),0) s, COUNT(*) n FROM media_files {where} "
-        f"AND status='eligible' AND est_size_bytes IS NOT NULL", params)
+        f"AND status='eligible' AND est_size_bytes IS NOT NULL AND keep_as_is=0", params)
     by_codec = db.query(f"SELECT COALESCE(video_codec,'unknown') k, COUNT(*) n, SUM(size_bytes) s "
                         f"FROM media_files {where} GROUP BY k ORDER BY s DESC", params)
     by_res = db.query(f"SELECT COALESCE(resolution,'unknown') k, COUNT(*) n, SUM(size_bytes) s "

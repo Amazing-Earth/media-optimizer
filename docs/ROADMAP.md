@@ -12,6 +12,25 @@ Library scanning with cache · FFprobe analysis incl. HDR/DV · rules + estimate
 6. Storage targets (auto-queue until free space goal), "GB saved per hour" sorting.
 7. SSIM/VMAF sample comparison.
 
+## Ideas for later
+
+Requested on 2026-12-20. The remaining ideas below are unscheduled.
+
+### Review windows on Windows
+
+0.1.7.15 brings the Explorer or player window to the front (`opener.py`). Not yet checked on a real PC, so the test below still applies.
+
+Windows opened from Review could stay minimized. On both **Original** and **Converted**, clicking the blue file path or **Open folder** should bring File Explorer to the front with the correct file selected. Check **Play** as well so the chosen video opens in a visible player. Test with each window closed, minimized and behind the browser. Restore an existing window when possible and leave unrelated windows alone.
+
+### Conversion speed and previews
+
+* **Hardware test refinements.** Compare picture quality as well as speed and size. Compare one split-frame conversion with multiple simultaneous jobs. Offer a retest when the GPU, driver or encoder changes. Show which queue step uses the processor and why.
+* **Direct FFmpeg conversion.** Compare with HandBrake under equivalent settings, including audio, subtitles, chapters, HDR and Dolby Vision preservation. Measure total time through verification and saving.
+* **Verification coverage.** Compare CPU and GPU error detection on more kinds of damaged generated clips beyond the existing truncation check. Keep all safety checks and the CPU fallback.
+* **Preview and size estimate.** Partly done: 0.1.7.16 tests three short clips before converting and skips videos that would save under 5%; 0.1.7.17–0.1.7.18 sample two clips in the background and show the estimated size and time on Movies and TV. Still open: a side-by-side picture comparison before queuing. The original idea: try several short samples from different parts of the video with the selected profile. Show a side-by-side comparison, estimated final size and savings before queuing. Warn if the result may grow. Leave the decision to the user, even for 1% savings.
+
+References for later testing include [NVIDIA split-frame settings](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/ffmpeg-with-nvidia-gpu/index.html), [ZVideoConverter previews](https://github.com/TheHolyOneZ/ZVideoConverter) and [Shutter Encoder hardware options](https://www.shutterencoder.com/documentation/).
+
 ## Backlog
 * OpenSubtitles: untested against the real API. The app needs a key of its own first: see [OPENSUBTITLES.md](OPENSUBTITLES.md). The feature stays off by default.
 

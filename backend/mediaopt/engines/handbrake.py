@@ -136,7 +136,7 @@ SPLIT_TEST_SECONDS = 10
 SAMPLE_MODES = ("auto", "scan", "before_convert", "off")
 SAMPLE_MIN_DURATION_S = 180
 SAMPLE_POSITIONS = (0.25, 0.70)
-SAMPLE_CLIP_SECONDS = 10
+SAMPLE_CLIP_SECONDS = 30  # two clips: a minute of the film in all (10 s clips gave estimates that were well off)
 SAMPLE_MIN_SAVINGS_RATIO = 0.05  # skip if predicted output saves less than 5% (or is larger)
 _SPEED = re.compile(r"average encoding speed for job is ([\d.]+) fps")
 
@@ -216,7 +216,8 @@ def measure_decoding(exe: str, encoder: str, decoder: str, sample: str, frames: 
 
 def audio_kbps(profile: dict, channels: int | None) -> int:
     """Bitrate for converted sound. The chosen value is for surround; mono and stereo need less."""
-    return min(profile["audio_bitrate"], 256) if channels in (1, 2) else profile["audio_bitrate"]
+    rate = profile.get("audio_bitrate", 640)  # built-in profiles copy every track and name no bitrate
+    return min(rate, 256) if channels in (1, 2) else rate
 
 
 def _track_arguments(profile: dict, info: MediaInfo) -> list[str]:
@@ -227,7 +228,7 @@ def _track_arguments(profile: dict, info: MediaInfo) -> list[str]:
             return ",".join(str(v) for v in values)
         channels = [info.audio[c.index].channels for c in audio]
         args += ["--audio", each(c.index + 1 for c in audio),
-                 "--aencoder", each(profile["audio_encoder"] if c.convert else "copy" for c in audio),
+                 "--aencoder", each(profile.get("audio_encoder", "av_aac") if c.convert else "copy" for c in audio),
                  "--ab", each(audio_kbps(profile, n) for n in channels),
                  "--mixdown", each(tracks.mixdown(n)[0] for n in channels)]
     else:

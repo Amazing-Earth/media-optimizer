@@ -43,6 +43,9 @@ def enqueue(db: Database, media_ids: list[int], profile: str | None = None, prio
             if db.one("SELECT 1 FROM jobs WHERE media_id=? AND replacement_state IN ('deferred','pending')", (mid,)):
                 skipped.append({"media_id": mid, "reason": "unresolved replacement; check the recovery log"})
                 continue
+            if m["keep_as_is"]:
+                skipped.append({"media_id": mid, "reason": "marked Don't convert"})
+                continue
             prof = profile or m["lib_profile"]
             if codec:
                 prof = profiles.get(f"{prof.partition('@')[0]}@{codec}", db)["key"]
@@ -75,10 +78,17 @@ def enqueue(db: Database, media_ids: list[int], profile: str | None = None, prio
     return {"added": added, "skipped": skipped, "converted": done}
 
 
+# The graphics card encoded or read the picture: its command names an NVIDIA, Intel or AMD encoder, or a decoder.
+USED_GPU = ("j.command LIKE '%nvenc%' OR j.command LIKE '%_qsv%' OR j.command LIKE '%_vce%' "
+            "OR j.command LIKE '%--enable-hw-decoding%'")
+
+
 def list_jobs(db: Database, statuses: tuple[str, ...] | None = None, limit: int = 500) -> list[dict]:
     sql = ("SELECT j.id, j.media_id, j.profile, j.status, j.priority, j.position, j.hardware, j.progress, "
            "j.fps, j.eta_s, j.source_size, j.output_size, j.output_path, j.engine_version, j.message, j.attempts, "
            "j.verified_sha256 IS NOT NULL AS content_verified, j.replacement_state, j.steps, j.created_at, "
+           "j.track_problems, j.audio_leave_out, "
+           f"({USED_GPU}) AS used_gpu, "
            "j.started_at, j.finished_at, m.path, m.title, m.series, m.season, m.episode, "
            "m.resolution, m.video_codec, "
            "(l.protection_mode='manual_approval' OR j.status='review_required') AS asks_first, "
@@ -94,7 +104,9 @@ def list_jobs(db: Database, statuses: tuple[str, ...] | None = None, limit: int 
     rows = db.query(sql, params)
     names = {k: profiles.name_of(k, db) for k in {r["profile"] for r in rows}}
     return [{**r, "content_verified": bool(r["content_verified"]), "profile_name": names[r["profile"]],
-             "steps": step_times(r["steps"])} for r in rows]
+             "steps": step_times(r["steps"]),
+             "track_problems": json.loads(r["track_problems"]) if r["track_problems"] else [],
+             "audio_leave_out": json.loads(r["audio_leave_out"]) if r["audio_leave_out"] else []} for r in rows]
 
 
 def step_times(steps: str | None) -> list[dict]:
@@ -194,18 +206,52 @@ def move(db: Database, job_id: int, before_job_id: int | None) -> None:
         db.execute("UPDATE jobs SET priority=?, position=? WHERE id=?", (priority, pos, job_id))
 
 
-def retry(db: Database, job_id: int) -> None:
+def retry(db: Database, job_id: int, hardware: str | None = None) -> None:
+    """``hardware``: "cpu" to convert with the processor this time, whatever the job used."""
     j = db.one("SELECT * FROM jobs WHERE id=?", (job_id,))
     if not j or j["status"] not in ("failed", "cancelled", "rejected", "skipped"):
         raise QueueError("only failed, cancelled, rejected or skipped jobs can be retried")
     if profiles.name_of(j["profile"], db) == "deleted profile":
         raise QueueError("the profile of this job was deleted; add the video to the queue again")
-    enq = enqueue(db, [j["media_id"]], j["profile"], j["priority"], j["hardware"],
+    enq = enqueue(db, [j["media_id"]], j["profile"], j["priority"], hardware or j["hardware"],
                   check_subtitles=j["check_subtitles"],
                   subtitle_tracks=json.loads(j["subtitle_tracks"]) if j["subtitle_tracks"] else None,
-                  skip_sample=(j["status"] == "skipped" or bool(j.get("skip_sample"))))
+                  skip_sample=(j["status"] == "skipped" or bool(j.get("skip_sample")) or hardware is not None))
+    if enq["added"] and j.get("audio_leave_out"):
+        db.execute("UPDATE jobs SET audio_leave_out=? WHERE id=?", (j["audio_leave_out"], enq["added"][0]))
     if not enq["added"]:
         raise QueueError(enq["skipped"][0]["reason"] if enq["skipped"] else "could not retry")
+
+
+def gpu_failures(db: Database, hidden: list[int]) -> list[dict]:
+    """Failed checks of conversions that used the graphics card, newest first, for which nothing newer was queued.
+
+    Trying the processor instead may give a result that passes."""
+    rows = [r for r in list_jobs(db, ("failed",), 200)
+            if r["used_gpu"] and (r["message"] or "").startswith("Verification failed") and r["id"] not in hidden]
+    newer = {r["media_id"]: r["n"] for r in db.query("SELECT media_id, MAX(id) AS n FROM jobs GROUP BY media_id")}
+    return sorted((r for r in rows if newer.get(r["media_id"]) == r["id"]), key=lambda r: -r["id"])
+
+
+def again_without(db: Database, job: dict, leave_out: list[int]) -> int:
+    """Queue the video again like ``job``, leaving out these sound tracks (positions among the original's).
+
+    The caller has dismissed ``job`` first. Returns the new job's id."""
+    media = db.one("SELECT probe_json FROM media_files WHERE id=?", (job["media_id"],))
+    count = len((json.loads(media["probe_json"] or "null") or {}).get("audio") or []) if media else 0
+    gone = sorted({*(json.loads(job["audio_leave_out"]) if job.get("audio_leave_out") else []), *leave_out})
+    if not gone or any(not 0 <= i < count for i in gone):
+        raise QueueError("unknown sound track")
+    if len(gone) >= count:
+        raise QueueError("that would leave the video without sound")
+    enq = enqueue(db, [job["media_id"]], job["profile"], job["priority"], job["hardware"],
+                  check_subtitles=job["check_subtitles"],
+                  subtitle_tracks=json.loads(job["subtitle_tracks"]) if job["subtitle_tracks"] else None,
+                  skip_sample=True)
+    if not enq["added"]:
+        raise QueueError(enq["skipped"][0]["reason"] if enq["skipped"] else "could not queue it again")
+    db.execute("UPDATE jobs SET audio_leave_out=? WHERE id=?", (json.dumps(gone), enq["added"][0]))
+    return enq["added"][0]
 
 
 def recover_after_restart(db: Database) -> int:

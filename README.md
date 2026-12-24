@@ -10,7 +10,8 @@
   <a href="https://github.com/Amazing-Earth"><img src="https://img.shields.io/badge/By-Amazing--Earth-F59E0B?style=for-the-badge&labelColor=0b0f19" alt="By Amazing-Earth" /></a>
   <img src="https://img.shields.io/badge/Windows-11-22D3EE?style=for-the-badge&labelColor=0b0f19" alt="Windows 11" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-GPL--3.0-8B5CF6?style=for-the-badge&labelColor=0b0f19" alt="Licence: GPL-3.0" /></a>
-  <img src="https://img.shields.io/badge/Status-0.1.7.18-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.18" />
+  <img src="https://img.shields.io/badge/Status-0.1.7.22-EC4899?style=for-the-badge&labelColor=0b0f19" alt="Status: 0.1.7.22" />
+  <a href="https://github.com/Amazing-Earth/media-optimizer/releases"><img src="https://img.shields.io/github/downloads/Amazing-Earth/media-optimizer/total?style=for-the-badge&label=Downloads&color=22C55E&labelColor=0b0f19" alt="Downloads" /></a>
 </p>
 
 **Make your movie and TV library smaller, without losing Dolby Vision, HDR10+ or your originals.**
@@ -92,7 +93,7 @@ Media Optimizer checks GitHub once every 24 hours while running, even with the b
 
 ## Install
 
-1. Download `MediaOptimizer-0.1.7.15-setup.exe` from the [Windows release page](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.15). See the [change log](CHANGELOG.md) for safety changes and upgrade advice. Run the setup. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
+1. Download `MediaOptimizer-0.1.7.22-setup.exe` from the [Windows release page](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.22). See the [change log](CHANGELOG.md) for safety changes and upgrade advice. Run the setup. It also gets HandBrake, FFmpeg and MKVToolNix for you if they are missing, so stay online. You don't need Node or Python.
 2. Windows may warn about an unknown publisher, because the setup is not signed yet. Choose **More info**, then **Run anyway**.
 3. Open **Media Optimizer** from the Start menu and choose your folders.
 

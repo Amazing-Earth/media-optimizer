@@ -294,7 +294,7 @@ def test_worker_dv_profile_7_nvdec_policy_and_fallback(app_env, tmp_path, monkey
                      video_codec="hevc", hdr="DV+HDR10", color_transfer="smpte2084")
 
     class _FakeExtraction:
-        def __init__(self, _src, _found, folder, _ff):
+        def __init__(self, _src, _found, folder, _ff, **_kw):
             self.folder = Path(folder)
             self.folder.mkdir(parents=True, exist_ok=True)
 

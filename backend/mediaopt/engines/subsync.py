@@ -27,6 +27,8 @@ from pathlib import Path
 import chardet
 import pysubs2
 
+from .. import freeze
+
 VADS = ("webrtc", "auditok")  # speech detectors; auditok only looks at loudness
 DEFAULT_VAD = "webrtc"
 MAX_OFFSET_S = 120.0
@@ -84,9 +86,7 @@ def _run(cmd: list[str], timeout: int, register: Register | None = None,
     def too_late() -> None:
         late.set()
         proc.kill()
-    timer = threading.Timer(timeout, too_late)
-    timer.daemon = True
-    timer.start()
+    timer = freeze.Deadline(proc, timeout, too_late)  # the time it was paused does not count
     try:
         if on_line:
             rest = []
