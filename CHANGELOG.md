@@ -1,6 +1,6 @@
 # Media Optimizer change log
 
-**Upgrading from 0.1.7.1 or later?** Install [0.1.7.18](https://github.com/Amazing-Earth/media-optimizer/releases/tag/0.1.7.18) directly. This release includes all the changes from 0.1.7.16 and 0.1.7.17. The entries below describe each version at the time it was built.
+**Upgrading from 0.1.7.1 or later?** Install the [latest release](https://github.com/Amazing-Earth/media-optimizer/releases/latest) (now 0.1.7.24) directly. It includes all the changes listed below. The entries describe each version at the time it was built; versions without a download of their own are included in the next release.
 
 | Version | Main changes |
 | --- | --- |
