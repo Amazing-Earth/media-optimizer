@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowUpCircle, Captions, CheckCircle2, Cog, ExternalLink, Film, FolderTree, Gauge, History, LayoutDashboard,
+  Activity, ArrowUpCircle, Captions, CheckCircle2, Clapperboard, Cog, ExternalLink, Film, FolderTree, Gauge, History, LayoutDashboard,
   Layers, ListOrdered, Moon, RefreshCw, ScrollText, Server, Settings, SlidersHorizontal, Sun, Tv,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -12,12 +12,13 @@ import UpdateBenchmarkModal from './UpdateBenchmarkModal'
 import Welcome from './Welcome'
 import { usePoll } from './hooks'
 
-type Item = { to: string; label: string; icon: ReactNode; badgeKey?: 'queue' | 'review' | 'subtitles'; tone?: 'accent' | 'warn' }
+type Item = { to: string; label: string; icon: ReactNode; badgeKey?: 'queue' | 'review' | 'subtitles'; tone?: 'accent' | 'warn'; kind?: string }
 const NAV: { group: string; items: Item[] }[] = [
   { group: '', items: [{ to: '/', label: 'Dashboard', icon: <LayoutDashboard size={16} /> }] },
   { group: 'Media', items: [
     { to: '/movies', label: 'Movies', icon: <Film size={16} /> },
     { to: '/tv', label: 'TV Shows', icon: <Tv size={16} /> },
+    { to: '/other', label: 'Other videos', icon: <Clapperboard size={16} />, kind: 'other' },  // only with such a library
     { to: '/libraries', label: 'Libraries', icon: <FolderTree size={16} /> },
   ] },
   { group: 'Activity', items: [
@@ -69,7 +70,7 @@ export default function Layout() {
           {NAV.map(g => (
             <div key={g.group} className="mb-2">
               {g.group && <div className="px-4 pt-3 pb-1 text-[11px] uppercase tracking-wider text-muted">{g.group}</div>}
-              {g.items.map(i => {
+              {g.items.filter(i => !i.kind || sys?.library_kinds?.includes(i.kind)).map(i => {
                 const count = i.badgeKey && counts ? counts[i.badgeKey] : 0
                 const pillTone = i.tone === 'warn' ? 'bg-warn/20 text-warn' : 'bg-accent/20 text-accent'
                 return (

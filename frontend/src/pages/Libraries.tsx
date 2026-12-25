@@ -7,7 +7,7 @@ import FolderPicker from '../components/FolderPicker'
 import { Bar, Button, Card, Empty, ErrorNote, Page } from '../components/ui'
 import { usePoll } from '../components/hooks'
 
-type Scan = { library_id: number; running: boolean; paused: boolean; found: number; probed: number; cached: number; errors: number; current: string | null }
+type Scan = { library_id: number; running: boolean; paused: boolean; found: number; probed: number; cached: number; errors: number; current: string | null; problem?: string | null }
 
 const MODES: Record<string, string> = {
   dry_run: 'Dry run (never modify media)',
@@ -207,6 +207,7 @@ export default function Libraries() {
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           {libs.map(l => {
             const s = scans?.find(x => x.library_id === l.id && x.running)
+            const failed = !s ? scans?.find(x => x.library_id === l.id && !x.running && x.errors > 0) : undefined
             const smp = sampler?.libraries.find(x => x.library_id === l.id)
             const smpNow = sampler?.current?.library_id === l.id ? sampler.current : null
             return (
@@ -232,6 +233,10 @@ export default function Libraries() {
                 {!l.reachable && <div className="mt-2 text-xs text-bad">Folder not reachable by the service account.</div>}
                 {s && <div className="mt-2 text-xs text-muted">Scanning… {s.found} found, {s.probed} analysed, {s.cached} unchanged{s.errors ? `, ${s.errors} errors` : ''}
                   <div className="truncate">{s.current}</div></div>}
+                {failed && <div role="alert" className="mt-2 rounded-md border border-bad/40 bg-bad/10 px-2.5 py-1.5 text-xs">
+                  <div className="font-medium text-bad">{failed.errors === failed.found ? `None of the ${failed.found} files could be read` : `${failed.errors} of ${failed.found} files could not be read`} in the last scan.</div>
+                  {failed.problem && <div className="text-muted break-all line-clamp-2" title={failed.problem}>{failed.problem}</div>}
+                  <div className="text-muted">The Events page lists each one.</div></div>}
                 {smp && (smpNow || smp.pending > 0 || (smp.total > 0 && smp.sampled > 0 && smp.active_mode !== 'off')) && (
                   <div className="mt-2 text-xs text-muted tabular-nums">
                     Samples: {smp.sampled} of {smp.total} measured

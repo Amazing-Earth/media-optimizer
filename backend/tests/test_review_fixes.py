@@ -1,0 +1,109 @@
+"""Fixes from the 0.1.7.24 review: each case that went wrong before."""
+import json
+import time
+
+from test_e2e import _media, _setup
+
+from mediaopt import jobs, tracks
+from mediaopt.engines.ffprobe import AudioTrack
+
+
+def _review_job(app, client, title="Test Movie"):
+    db, m = app.state.db, _media(client, title)
+    jid = client.post("/api/queue", json={"media_ids": [m["id"]]}).json()["added"][0]
+    out = app.state.settings.data_dir / f"job-{jid}.mkv"
+    out.write_bytes(b"finished")
+    db.execute("UPDATE jobs SET status='review_required', output_path=?, track_problems=? WHERE id=?",
+               (str(out), json.dumps([{"source_track": 0}]), jid))
+    db.execute("UPDATE media_files SET status='review_required', probe_json=? WHERE id=?",
+               (json.dumps({"audio": [{}, {}]}), m["id"]))
+    return db, m, jid, out
+
+
+def test_convert_again_keeps_the_finished_file_when_it_cannot_queue(app_env, library):
+    app, client, _ = _setup(app_env, library)
+    db, m, jid, out = _review_job(app, client)
+    db.execute("UPDATE media_files SET keep_as_is=1 WHERE id=?", (m["id"],))
+    r = client.post(f"/api/jobs/{jid}/again-without", json={})
+    assert r.status_code == 409 and "Don't convert" in r.text
+    assert db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"] == "review_required"
+    assert out.exists()
+    assert client.post(f"/api/jobs/{jid}/again-without", json={"tracks": [5]}).status_code == 409
+    assert out.exists()
+
+
+def test_leaving_out_the_last_wanted_track_keeps_it_out():
+    audio = [AudioTrack("ac3", None, 6, "eng", True), AudioTrack("ac3", None, 6, "ita", False),
+             AudioTrack("aac", None, 2, "fra", False)]
+    prof = {"audio_languages": ["eng"], "audio_leave_out": [0]}
+    assert [c.index for c in tracks.choose_audio(prof, audio)] == [1, 2]
+    assert [c.index for c in tracks.choose_audio({**prof, "audio_leave_out": [0, 1, 2]}, audio)] == [0, 1, 2]
+
+
+def test_gpu_failures_are_the_newest(app_env, library):
+    app, client, _ = _setup(app_env, library)
+    db, m = app.state.db, _media(client, "Test Movie")
+    gpu = json.dumps(["HandBrakeCLI", "-e", "nvenc_h265_10bit"])
+    with db.tx():
+        for _ in range(230):
+            db.execute("INSERT INTO jobs(media_id, profile, status, priority, position, hardware, command, message, "
+                       "log) VALUES (?, 'storage_saver', 'failed', 0, 1, 'gpu', ?, 'Verification failed. x', "
+                       "'FAIL decodes without errors')", (m["id"], gpu))
+    newest = db.one("SELECT MAX(id) AS n FROM jobs")["n"]
+    assert [j["id"] for j in jobs.gpu_failures(db, [])] == [newest]
+
+
+def test_dont_convert_takes_a_waiting_job_out_of_the_queue(app_env, library):
+    app, client, _ = _setup(app_env, library)
+    db, m = app.state.db, _media(client, "Test Movie")
+    jid = client.post("/api/queue", json={"media_ids": [m["id"]]}).json()["added"][0]
+    r = client.post("/api/media/keep-as-is", json={"media_ids": [m["id"]]}).json()
+    assert r["cancelled"] == 1
+    assert db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"] == "cancelled"
+    assert db.one("SELECT status FROM media_files WHERE id=?", (m["id"],))["status"] != "queued"
+
+
+def test_convert_window_uses_the_sampled_size(app_env, library):
+    app, client, _ = _setup(app_env, library)
+    db, m = app.state.db, _media(client, "Test Movie")
+    db.execute("UPDATE media_files SET sample_profile='storage_saver', sample_size_bytes=? WHERE id=?",
+               (m["size_bytes"] // 3, m["id"]))
+    p = client.post("/api/queue/preview", json={"media_ids": [m["id"]]}).json()
+    assert p["est_size_bytes"] + p["little_est_size_bytes"] == m["size_bytes"] // 3
+
+
+def test_paused_time_does_not_count_in_step_times(app_env, library):
+    app, client, _ = _setup(app_env, library)
+    db, m = app.state.db, _media(client, "Test Movie")
+    jid = client.post("/api/queue", json={"media_ids": [m["id"]]}).json()["added"][0]
+    now = time.time()
+    db.execute("UPDATE jobs SET status='converting', steps=? WHERE id=?",
+               (json.dumps([["converting", now - 100, None]]), jid))
+    jobs.pause_steps(db, True)
+    steps = json.loads(db.one("SELECT steps FROM jobs WHERE id=?", (jid,))["steps"])
+    steps[-1][1] -= 1000  # an hour-ish under Pause now
+    steps[-2][2] = steps[-1][1]
+    db.execute("UPDATE jobs SET steps=? WHERE id=?", (json.dumps(steps), jid))
+    jobs.pause_steps(db, False)
+    t = jobs.step_times(db.one("SELECT steps FROM jobs WHERE id=?", (jid,))["steps"])
+    assert [s["name"] for s in t] == ["converting"] and t[0]["running"]
+    assert t[0]["seconds"] < 150  # 100 s before the pause, none of the 1000 s under it
+    jobs.pause_steps(db, True)
+    jobs.begin_step(db, jid, "verifying")  # began under Pause now: its clock waits
+    jobs.pause_steps(db, False)
+    assert [s["name"] for s in jobs.step_times(db.one("SELECT steps FROM jobs WHERE id=?", (jid,))["steps"])] == \
+        ["converting", "verifying"]
+
+
+def test_a_new_library_is_scanned_straight_away(app_env, library):
+    app, client = app_env
+    app.state.scan_new_libraries = True
+    r = client.post("/api/libraries", json={"name": "Movies", "kind": "movies", "root_path": str(library / "Movies"),
+                                            "profile": "storage_saver", "watch": False})
+    assert r.status_code == 201, r.text
+    for _ in range(300):
+        if app.state.db.one("SELECT COUNT(*) AS n FROM media_files")["n"] and \
+                not app.state.scanner.states[r.json()["id"]].running:
+            break
+        time.sleep(0.1)
+    assert app.state.db.one("SELECT COUNT(*) AS n FROM media_files")["n"] > 0

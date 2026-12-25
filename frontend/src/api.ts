@@ -104,6 +104,7 @@ export type Server = {
 export type SystemStatus = {
   updates: import('./releases').UpdateStatus
   secret_store: { secure: boolean; name: string | null }
+  library_kinds?: string[]
   version: string; data_dir: string; service: boolean; can_open_files: boolean; workers_running: boolean; verified_hw_encoders: string[]
   hw_tested_version?: string | null; hw_test_needed?: boolean; hw_test_running?: boolean; cpu_encoders?: Record<string, number>
   paused: boolean; paused_now?: boolean; held: string | null; in_schedule: boolean

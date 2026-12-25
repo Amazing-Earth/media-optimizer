@@ -4,6 +4,8 @@
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.24 | Dolby Vision 8.6 that comes back labelled 8.1 passes the check; Try again with the processor only for picture failures; seven review fixes (convert again, sound tracks, Don't convert, Convert window size, paused time, scan on adding) |
+| 0.1.7.23 | Files with paths over 260 characters are scanned and converted; scan problems show on the library; Other videos page |
 | 0.1.7.22 | Don't convert button (hides a video without removing it), green Convert button, sortable TV Shows page with convert time per series |
 | 0.1.7.21 | Longer size samples (a minute per video) and Try again with the processor after a failed check on the graphics card |
 | 0.1.7.20 | Sound track problems go to Review instead of failing, faster Subtitles page, pause buttons on the running video |
@@ -33,6 +35,24 @@
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.24 · Local Windows build · 25 December 2026
+
+* **Dolby Vision 8.6 passes the check.** UHD Blu-ray discs label their HDR10 picture underneath Dolby Vision as 8.6. When Dolby Vision is put back, MKVToolNix labels the same thing 8.1, and the check failed the conversion even though Dolby Vision was in every frame. Both are now accepted, with a note in the results. A real change, such as to 8.2 (SDR) or 8.4 (HLG), still fails.
+* **Convert again without a track** checks first that the video can be queued again, and only then deletes the finished copy. Before, a refusal (for example a video marked Don't convert) could leave you with neither.
+* **Leaving out the last sound track in your languages** no longer brings back every track, including the one left out. The other languages are kept instead.
+* **The processor box on Review** looks at the newest failed conversions. Before, with many failures, it could look only at old ones.
+* **Don't convert** also takes the video out of the queue if it is waiting there, and test encodes skip it.
+* **The Convert window** shows the size from the test encode when there is one, like the lists do.
+* **Pause now** no longer counts towards the time of a step.
+* **A new library is scanned as soon as it is added**, also with Watch for new media off.
+* **Try again with the processor** is offered only when the picture itself failed its check (it did not play cleanly, or its length or size changed). For Dolby Vision, HDR, sound or subtitle checks the processor would give the same result.
+
+## 0.1.7.23 · Local Windows build · 24 December 2026
+
+* **Long file paths.** Downloaded folders often have very long names, and a folder plus file name over 260 characters could not be read on Windows without the "long paths" system setting: the scan found the files but analysed none. The app now opens such files itself for scanning, checking and replacing, and HandBrake reads them through a temporary drive letter for the folder. Nothing on the system is changed.
+* **Other videos page.** Libraries of the type Other get their own page under Media, like Movies. It shows in the menu only when such a library exists.
+* **Scan problems show on the library.** If a scan finds files it cannot read, the library card says how many and shows the first reason, instead of only the Events page.
 
 ## 0.1.7.22 · Local Windows build · 24 December 2026
 

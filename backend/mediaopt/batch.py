@@ -283,7 +283,9 @@ def preview(db: Database, ids: list[int], profile_key: str | None, codec: str | 
             blocked[reason] += 1
             continue
         _count_tracks(track_info, m, found, kept, choice, lib["subtitle_tracks"], prof)
-        est = rules.estimate_size(m, prof)
+        # A test encode of this file with this profile beats the guess from its bitrate.
+        sampled = m["sample_profile"] == prof["key"] and m["sample_size_bytes"] is not None
+        est = m["sample_size_bytes"] if sampled else rules.estimate_size(m, prof)
         worth = est is None or est < m["size_bytes"]
         (good if worth else little).append(mid)
         subs[worth][m["subs_kind"] or "none"] += 1

@@ -228,6 +228,15 @@ def _plain(hdr: str | None) -> str | None:
     return "HDR10" if "HDR10" in (hdr or "") else hdr
 
 
+# Dolby Vision's label for the plain picture underneath: 1 is HDR10, and 6 is HDR10 as UHD Blu-ray discs label it.
+# mkvmerge writes 1 when Dolby Vision is put back, so 8.6 becomes 8.1.
+_HDR10_BASE = {1, 6}
+
+
+def _same_base(got: int | None, want: int | None) -> bool:
+    return got == want or {got, want} <= _HDR10_BASE
+
+
 def _check_dynamic(res: VerifyResult, dynamic: dynamic_hdr.Plan, path: str, out: MediaInfo,
                    ffprobe_path: str | None) -> None:
     want = dynamic.expected
@@ -243,8 +252,12 @@ def _check_dynamic(res: VerifyResult, dynamic: dynamic_hdr.Plan, path: str, out:
     samples = ", ".join(str(g) or "none" for g in got)
     if want.dv_profile is not None:
         # AV1 has its own number for the same thing.
-        res.add("Dolby Vision kept", all(g.dv_profile in (want.dv_profile, 10) and g.compat == want.compat
+        res.add("Dolby Vision kept", all(g.dv_profile in (want.dv_profile, 10) and _same_base(g.compat, want.compat)
                                          for g in got), f"{dynamic.found} -> {samples}")
+        if want.compat != got[0].compat and _same_base(got[0].compat, want.compat):
+            res.warnings.append(f"Dolby Vision {want.dv_profile}.{want.compat} is now labelled "
+                                f"{want.dv_profile}.{got[0].compat}. Both have the same HDR10 picture underneath, and "
+                                "players treat them alike")
         if dynamic.found.dv_profile == 7:
             res.warnings.append("Dolby Vision profile 7 became 8.1. Its second layer, which only a few players use, "
                                 "is gone")

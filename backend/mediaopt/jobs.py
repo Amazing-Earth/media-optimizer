@@ -114,10 +114,36 @@ def step_times(steps: str | None) -> list[dict]:
     is added up; waiting for the approval is no step and does not count."""
     out: dict[str, dict] = {}
     for name, start, end in json.loads(steps or "[]"):
+        if name == PAUSED:
+            continue
         s = out.setdefault(name, {"name": name, "seconds": 0.0, "running": False})
         s["seconds"] = round(s["seconds"] + max(0.0, (end or time.time()) - start), 1)
         s["running"] = end is None
     return list(out.values())
+
+
+PAUSED = "_paused"  # time spent under Pause now, which counts for no step
+
+
+def pause_steps(db: Database, on: bool) -> None:
+    """Pause now stops the clock of each running step; continuing starts it again from there."""
+    now = round(time.time(), 1)
+    for r in db.query("SELECT id, steps FROM jobs WHERE status IN ('preparing','converting','verifying') "
+                      "AND steps IS NOT NULL"):
+        steps = json.loads(r["steps"])
+        if not steps or steps[-1][2] is not None:
+            continue
+        if on and steps[-1][0] != PAUSED:
+            steps[-1][2] = now
+            steps.append([PAUSED, now, None])
+        elif not on and steps[-1][0] == PAUSED:
+            steps.pop()
+            before = [x for x in steps if x[0] != PAUSED]
+            if before:
+                steps.append([before[-1][0], now, None])
+        else:
+            continue
+        db.execute("UPDATE jobs SET steps=? WHERE id=?", (json.dumps(steps), r["id"]))
 
 
 def begin_step(db: Database, job_id: int, name: str | None) -> None:
@@ -125,6 +151,12 @@ def begin_step(db: Database, job_id: int, name: str | None) -> None:
     row = db.one("SELECT steps FROM jobs WHERE id=?", (job_id,))
     steps = json.loads(row["steps"] or "[]") if row else []
     now = round(time.time(), 1)
+    if steps and steps[-1][0] == PAUSED and steps[-1][2] is None:
+        steps.pop()  # under Pause now: the clock of the next step waits for continuing
+        if name:
+            steps += [[name, now, now], [PAUSED, now, None]]
+        db.execute("UPDATE jobs SET steps=? WHERE id=?", (json.dumps(steps), job_id))
+        return
     if steps and steps[-1][2] is None:
         if steps[-1][0] == name:
             return
@@ -223,14 +255,49 @@ def retry(db: Database, job_id: int, hardware: str | None = None) -> None:
         raise QueueError(enq["skipped"][0]["reason"] if enq["skipped"] else "could not retry")
 
 
+# Checks of the picture itself, which another encoder and decoder can change. Dolby Vision, HDR, sound and subtitle
+# checks fail the same way on the processor.
+PICTURE_CHECKS = ("output readable", "duration matches", "video stream present", "10-bit picture", "resolution kept",
+                  "nonempty media", "decodes without errors")
+
+
+def _picture_failed(db: Database, job_id: int) -> bool:
+    log = (db.one("SELECT log FROM jobs WHERE id=?", (job_id,)) or {}).get("log") or ""
+    return any(f"FAIL {name}" in log for name in PICTURE_CHECKS)
+
+
 def gpu_failures(db: Database, hidden: list[int]) -> list[dict]:
     """Failed checks of conversions that used the graphics card, newest first, for which nothing newer was queued.
 
     Trying the processor instead may give a result that passes."""
-    rows = [r for r in list_jobs(db, ("failed",), 200)
-            if r["used_gpu"] and (r["message"] or "").startswith("Verification failed") and r["id"] not in hidden]
+    newest = [r["id"] for r in db.query("SELECT id FROM jobs WHERE status='failed' ORDER BY id DESC LIMIT 200")]
+    rows = [r for r in list_jobs(db, ("failed",), 100000) if r["id"] in set(newest)
+            if r["used_gpu"] and (r["message"] or "").startswith("Verification failed") and r["id"] not in hidden
+            and _picture_failed(db, r["id"])]
     newer = {r["media_id"]: r["n"] for r in db.query("SELECT media_id, MAX(id) AS n FROM jobs GROUP BY media_id")}
     return sorted((r for r in rows if newer.get(r["media_id"]) == r["id"]), key=lambda r: -r["id"])
+
+
+def why_not_again(db: Database, job: dict, leave_out: list[int]) -> str | None:
+    """Why ``job`` cannot be queued again without these sound tracks, or None. Asked before its result is thrown
+    away, so a refusal keeps the finished file."""
+    m = db.one("SELECT missing, keep_as_is, probe_json FROM media_files WHERE id=?", (job["media_id"],))
+    if not m or m["missing"]:
+        return "the original is no longer there"
+    if m["keep_as_is"]:
+        return "it is marked Don't convert"
+    if db.one("SELECT 1 FROM jobs WHERE media_id=? AND id<>? AND replacement_state IN ('deferred','pending')",
+              (job["media_id"], job["id"])):
+        return "unresolved replacement; check the recovery log"
+    if not profiles.get(job["profile"], db).get("convert", True):
+        return "its profile does not convert"
+    count = len((json.loads(m["probe_json"] or "null") or {}).get("audio") or [])
+    gone = {*(json.loads(job["audio_leave_out"]) if job.get("audio_leave_out") else []), *leave_out}
+    if not leave_out or any(not 0 <= i < count for i in gone):
+        return "unknown sound track"
+    if len(gone) >= count:
+        return "that would leave the video without sound"
+    return None
 
 
 def again_without(db: Database, job: dict, leave_out: list[int]) -> int:

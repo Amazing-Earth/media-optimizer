@@ -36,8 +36,8 @@ def choose_audio(profile: dict, audio: Sequence[AudioTrack]) -> list[AudioChoice
     languages = profile.get("audio_languages") or []
     gone = set(profile.get("audio_leave_out") or [])  # e.g. tracks that did not play cleanly last time
     kept = [i for i, a in enumerate(audio) if _wanted(a.language, languages) and i not in gone]
-    if not kept:  # never make a silent film
-        kept = list(range(len(audio)))
+    if not kept:  # never make a silent film: the other languages, but still without the tracks left out
+        kept = [i for i in range(len(audio)) if i not in gone] or list(range(len(audio)))
     convert = profile.get("audio") == "convert_lossless"
     return [AudioChoice(i, convert and is_lossless(audio[i].codec, audio[i].profile)) for i in kept]
 

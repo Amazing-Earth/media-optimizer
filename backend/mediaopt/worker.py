@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import batch, converted, freeze, jobs, paths, profiles, replace, scanner, subtracks, tracks
+from . import batch, converted, freeze, jobs, longpaths, paths, profiles, replace, scanner, subtracks, tracks
 from .db import Database
 from .engines import dynamic_hdr, handbrake, verify
 from .engines.ffprobe import ProbeError, probe
@@ -252,6 +252,7 @@ class WorkerPool:
                 self.paused.clear()
             self._freeze_all()
         if changed:
+            jobs.pause_steps(self.db, on)
             self.db.event("info", "worker", "Processing paused now; running steps are frozen" if on
                           else "Processing continues from where it was paused")
 
@@ -595,15 +596,16 @@ class WorkerPool:
                 self._extractions[jid] = extraction
 
         def convert(decoder: str | None, split: bool = False) -> None:
-            cmd = handbrake.build_command(self.hb.path, src, str(out), prof, enc, src_info, decoder,
-                                          dynamic_hdr=not dyn.found or dyn.how == "encoder", split_encode=split)
-            jobs.set_status(self.db, jid, "converting",
-                            f"encoding with {enc}{' (split-frame)' if split else ''}, "
-                            f"decoding on the {'graphics card' if decoder else 'processor'}",
-                            command=json.dumps(cmd), engine_version=f"HandBrake {self.hb.version}",
-                            output_path=str(out), verified_sha256=None)
-            log("Command: " + " ".join(cmd))
-            self._encode(jid, cmd, log)
+            with longpaths.for_tool(src) as hb_src:  # HandBrake cannot open paths over 260 characters
+                cmd = handbrake.build_command(self.hb.path, hb_src, str(out), prof, enc, src_info, decoder,
+                                              dynamic_hdr=not dyn.found or dyn.how == "encoder", split_encode=split)
+                jobs.set_status(self.db, jid, "converting",
+                                f"encoding with {enc}{' (split-frame)' if split else ''}, "
+                                f"decoding on the {'graphics card' if decoder else 'processor'}",
+                                command=json.dumps(cmd), engine_version=f"HandBrake {self.hb.version}",
+                                output_path=str(out), verified_sha256=None)
+                log("Command: " + " ".join(cmd))
+                self._encode(jid, cmd, log)
         show = self._shows(jid)
         try:
             try:
@@ -1040,11 +1042,12 @@ class WorkerPool:
                                 engine_version=f"HandBrake {self.hb.version}")
 
                 def run_clip(dec: str | None, split: bool, out_path: Path = clip_out, start: int = start_s) -> None:
-                    cmd = handbrake.build_command(
-                        self.hb.path, src, str(out_path), prof, enc, src_info, dec,
-                        dynamic_hdr=not dyn.found or dyn.how == "encoder",
-                        split_encode=split, sample=(start, clip_s))
-                    self._run_sample_clip(jid, cmd)
+                    with longpaths.for_tool(src) as hb_src:
+                        cmd = handbrake.build_command(
+                            self.hb.path, hb_src, str(out_path), prof, enc, src_info, dec,
+                            dynamic_hdr=not dyn.found or dyn.how == "encoder",
+                            split_encode=split, sample=(start, clip_s))
+                        self._run_sample_clip(jid, cmd)
 
                 try:
                     run_clip(cur_decoder, cur_split)

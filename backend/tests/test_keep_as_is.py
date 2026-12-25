@@ -8,7 +8,8 @@ def test_dont_convert_hides_the_video_without_removing_it(app_env, library):
     app, client, lib_id = _setup(app_env, library)
     db, m = app.state.db, _media(client, "Test Movie")
     before = client.get("/api/media", params={"kind": "movies"}).json()
-    assert client.post("/api/media/keep-as-is", json={"media_ids": [m["id"]]}).json() == {"ok": True, "count": 1}
+    r = client.post("/api/media/keep-as-is", json={"media_ids": [m["id"]]}).json()
+    assert r == {"ok": True, "count": 1, "cancelled": 0}
 
     after = client.get("/api/media", params={"kind": "movies"}).json()
     assert m["id"] not in [x["id"] for x in after["items"]]

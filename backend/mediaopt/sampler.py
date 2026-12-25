@@ -26,7 +26,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import converted, paths, profiles, rules, tracks
+from . import converted, longpaths, paths, profiles, rules, tracks
 from .db import Database
 from .engines import dynamic_hdr, handbrake
 from .engines.ffprobe import AudioTrack, MediaInfo, ProbeError, SubtitleTrack, probe
@@ -225,7 +225,8 @@ class LibrarySampler:
             media = self.db.one("SELECT * FROM media_files WHERE id=? AND missing=0", (mid,))
             if not media or media["probe_error"] or (media["duration_s"] or 0) < handbrake.SAMPLE_MIN_DURATION_S:
                 continue
-            if media["status"] in PIPELINE_STATUSES or media["converted_at"] or media["converted_copy"]:
+            if (media["status"] in PIPELINE_STATUSES or media["converted_at"] or media["converted_copy"]
+                    or media["keep_as_is"]):
                 continue
             lib = self.db.one("SELECT * FROM libraries WHERE id=?", (media["library_id"],))
             if not lib or not self._library_enabled(lib, mode):
@@ -397,11 +398,12 @@ class LibrarySampler:
 
                 def run_one(dec: str | None, split: bool, out_path: Path = clip_out,
                             start: int = start_s) -> tuple[str, str]:
-                    cmd = handbrake.build_command(
-                        hb.path, src, str(out_path), prof, enc, src_info, dec,
-                        dynamic_hdr=not dyn.found or dyn.how == "encoder",
-                        split_encode=split, sample=(start, clip_s))
-                    res = self._run_clip(cmd, respect_yield=respect_yield)
+                    with longpaths.for_tool(src) as hb_src:  # HandBrake cannot open paths over 260 characters
+                        cmd = handbrake.build_command(
+                            hb.path, hb_src, str(out_path), prof, enc, src_info, dec,
+                            dynamic_hdr=not dyn.found or dyn.how == "encoder",
+                            split_encode=split, sample=(start, clip_s))
+                        res = self._run_clip(cmd, respect_yield=respect_yield)
                     return res if isinstance(res, tuple) else ("", res)
 
                 started = time.monotonic()

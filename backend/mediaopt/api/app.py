@@ -30,6 +30,7 @@ from .. import (
     custom_profiles,
     folders,
     jobs,
+    longpaths,
     movein,
     opener,
     pathmap,
@@ -218,6 +219,7 @@ class MoveIn(BaseModel):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    longpaths.enable()  # files over 260 characters
     settings = settings or Settings()
     settings.ensure_dirs()
     pathmap.same_drives({**folders.my_drives(), **_drives(settings)})
@@ -268,6 +270,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pool.provider.close()
 
     app = FastAPI(title="Media Optimizer", version=__version__, lifespan=lifespan)
+    app.state.scan_new_libraries = settings.start_workers  # off in tests that scan by themselves
 
     @app.middleware("http")
     async def local_request(request: Request, call_next):
@@ -328,6 +331,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "workers_running": settings.start_workers and not pool.paused.is_set(),
             "paused": pool.paused.is_set(), "paused_now": pool.frozen, "held": pool.held,
             "in_schedule": pool._in_schedule(),
+            "library_kinds": sorted({r["kind"] for r in db.query("SELECT DISTINCT kind FROM libraries")}),
             "ui_hash": ui_hash,
             "updates": releases.status(),
             "counts": {
@@ -553,7 +557,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not os.access(root, os.R_OK):
             raise HTTPException(400, "folder is not readable by this service account")
         with db.tx():
-            return insert_library(body, root, mine)
+            lib = insert_library(body, root, mine)
+        if app.state.scan_new_libraries:  # find what is already there now, whether or not it is watched
+            scan.start(lib["id"])
+        return lib
 
     def library_values(row):
         for field in ("ignore_patterns", "subtitle_languages"):
@@ -838,7 +845,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             part = ids[i:i + 500]
             db.execute(f"UPDATE media_files SET keep_as_is=? WHERE id IN ({','.join('?' * len(part))})",
                        (int(body.keep), *part))
-        return {"ok": True, "count": len(ids)}
+        cancelled = 0
+        if body.keep:  # waiting in the queue: take it out. A conversion already running finishes
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                for j in db.query(f"SELECT id FROM jobs WHERE status='queued' AND media_id IN "
+                                  f"({','.join('?' * len(part))})", part):
+                    cancelled += pool.cancel(j["id"])
+        return {"ok": True, "count": len(ids), "cancelled": cancelled}
 
     @app.get("/api/tv/series")
     def tv_series(library_id: int | None = None):
@@ -1088,11 +1102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, "job is not awaiting approval")
         problems = json.loads(j["track_problems"]) if j["track_problems"] else []
         leave = body.tracks if body.tracks is not None else [p["source_track"] for p in problems]
-        media = db.one("SELECT probe_json FROM media_files WHERE id=?", (j["media_id"],))
-        count = len((json.loads(media["probe_json"] or "null") or {}).get("audio") or [])
-        gone = {*(json.loads(j["audio_leave_out"]) if j["audio_leave_out"] else []), *leave}
-        if not leave or len(gone) >= count:
-            raise HTTPException(409, "that would leave the video without sound")
+        if why := jobs.why_not_again(db, j, leave):  # before the finished file is thrown away
+            raise HTTPException(409, why)
         if not pool.discard_review(job_id, "rejected"):
             raise HTTPException(409, "job is not awaiting approval")
         try:

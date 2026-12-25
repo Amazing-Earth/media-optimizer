@@ -34,6 +34,7 @@ class ScanState:
     cached: int = 0
     skipped_unstable: int = 0
     errors: int = 0
+    problem: str | None = None  # the first file that could not be read, and why
     complete: bool = False  # reached the end without being cancelled
     current: str | None = None
     started: float = field(default_factory=time.time)
@@ -118,6 +119,7 @@ class Scanner:
                     self._process(lib, profile, path, st, settled=include_recent)
                 except Exception as e:  # never let one file stop the scan
                     st.errors += 1
+                    st.problem = st.problem or f"{os.path.basename(path)}: {e}"
                     self.db.event("warning", "scanner", f"{path}: {e}")
             if not cancel.is_set():
                 self._mark_missing(library_id, seen)

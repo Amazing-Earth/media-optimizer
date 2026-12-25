@@ -6,6 +6,7 @@ import Events from './pages/Events'
 import History from './pages/History'
 import Libraries from './pages/Libraries'
 import Movies from './pages/Movies'
+import OtherVideos from './pages/OtherVideos'
 import Profiles from './pages/Profiles'
 import Queue from './pages/Queue'
 import Review from './pages/Review'
@@ -22,6 +23,7 @@ export default function App() {
           <Route index element={<Dashboard />} />
           <Route path="movies" element={<Movies />} />
           <Route path="tv" element={<TvShows />} />
+          <Route path="other" element={<OtherVideos />} />
           <Route path="libraries" element={<Libraries />} />
           <Route path="batch" element={<Batch />} />
           <Route path="queue" element={<Queue />} />

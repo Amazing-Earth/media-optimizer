@@ -113,9 +113,14 @@ def test_failed_check_on_the_graphics_card_offers_the_processor(app_env, library
     app, client, _ = _setup(app_env, library)
     db, m = app.state.db, _media(client, "Test Movie")
     jid = client.post("/api/queue", json={"media_ids": [m["id"]]}).json()["added"][0]
-    db.execute("UPDATE jobs SET status='failed', command=?, audio_leave_out='[1]', message=? WHERE id=?",
+    db.execute("UPDATE jobs SET status='failed', command=?, audio_leave_out='[1]', message=?, log=? WHERE id=?",
                (json.dumps(["HandBrakeCLI", "-e", "nvenc_h265_10bit"]),
-                "Verification failed. Original kept. decodes without errors (broken picture)", jid))
+                "Verification failed. Original kept. Dolby Vision (profile 8.6) -> Dolby Vision (profile 8.2)",
+                "Verification: PASS output readable; FAIL Dolby Vision kept: 8.6 -> 8.2", jid))
+    assert client.get("/api/jobs/gpu-failures").json() == []  # the processor would lose it the same way
+    db.execute("UPDATE jobs SET message=?, log=? WHERE id=?",
+               ("Verification failed. Original kept. broken picture",
+                "Verification: PASS output readable; FAIL decodes without errors: broken picture", jid))
     assert [j["id"] for j in client.get("/api/jobs/gpu-failures").json()] == [jid]
     assert client.post(f"/api/jobs/{jid}/retry", params={"hardware": "gpu"}).status_code == 422
     assert client.post(f"/api/jobs/{jid}/retry", params={"hardware": "cpu"}).status_code == 200
@@ -129,3 +134,9 @@ def test_failed_check_on_the_graphics_card_offers_the_processor(app_env, library
     assert client.get("/api/jobs/gpu-failures").json() == []
     db.execute("UPDATE jobs SET command=? WHERE id=?", (json.dumps(["HandBrakeCLI", "-e", "x265_10bit"]), jid))
     assert jobs.gpu_failures(db, []) == []  # the processor already did it
+
+
+def test_dolby_vision_8_6_labelled_8_1_still_counts_as_kept():
+    """UHD Blu-ray discs label their HDR10 picture 6, and mkvmerge writes 1 when Dolby Vision is put back."""
+    assert verify._same_base(1, 6) and verify._same_base(6, 1) and verify._same_base(2, 2)
+    assert not verify._same_base(2, 1) and not verify._same_base(4, 1) and not verify._same_base(None, 1)
