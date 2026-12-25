@@ -1,6 +1,6 @@
 [project]
 name = "mediaopt"
-version = "0.1.7.24"
+version = "0.1.7.25"
 description = "Self-hosted media library optimiser using HandBrakeCLI, FFprobe and FFmpeg (working name)"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

@@ -107,3 +107,35 @@ def test_a_new_library_is_scanned_straight_away(app_env, library):
             break
         time.sleep(0.1)
     assert app.state.db.one("SELECT COUNT(*) AS n FROM media_files")["n"] > 0
+
+
+def test_approved_files_are_saved_one_at_a_time_in_order(app_env, library, monkeypatch):
+    import threading
+    app, client, _ = _setup(app_env, library)
+    db, pool = app.state.db, app.state.pool
+    app.state.save_in_background = True
+    ids = []
+    for title in ("Test Movie", "HDR Sample"):
+        m = _media(client, title)
+        jid = client.post("/api/queue", json={"media_ids": [m["id"]]}).json()["added"][0]
+        db.execute("UPDATE jobs SET status='review_required', verified_sha256='x' WHERE id=?", (jid,))
+        ids.append(jid)
+    gate, order, running, most = threading.Event(), [], [0], [0]
+
+    def save(jid, mode=None):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        gate.wait(5)
+        order.append(jid)
+        running[0] -= 1
+    monkeypatch.setattr(pool, "finish_replacement", save)
+    places = [client.post(f"/api/jobs/{j}/approve", params={"keep_original": True}).json() for j in ids]
+    assert [p["place"] for p in places] == [1, 2] and all(p["queued"] for p in places)
+    shown = {j["id"]: j["save_place"] for j in client.get("/api/queue", params={"status": "review_required"}).json()}
+    assert shown == {ids[0]: 1, ids[1]: 2}
+    gate.set()
+    for _ in range(100):
+        if len(order) == 2:
+            break
+        time.sleep(0.05)
+    assert order == ids and most[0] == 1 and pool.waiting_saves() == []

@@ -271,6 +271,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Media Optimizer", version=__version__, lifespan=lifespan)
     app.state.scan_new_libraries = settings.start_workers  # off in tests that scan by themselves
+    app.state.save_in_background = settings.start_workers  # tests save while they wait
 
     @app.middleware("http")
     async def local_request(request: Request, call_next):
@@ -958,7 +959,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def queue(status: str | None = None):
         sts = tuple(status.split(",")) if status else jobs.ACTIVE
         # checking: compares subtitles with the speech now, which can be skipped
-        return [{**j, "checking": j["id"] in pool.checking} for j in jobs.list_jobs(db, sts)]
+        line = pool.waiting_saves()
+        return [{**j, "checking": j["id"] in pool.checking,
+                 "save_place": line.index(j["id"]) + 1 if j["id"] in line else None}
+                for j in jobs.list_jobs(db, sts)]
 
     @app.get("/api/history")
     def history(limit: int = Query(200, ge=1, le=2000)):
@@ -1081,9 +1085,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def approve(job_id: int, keep_original: bool | None = None):
         """Puts the new file in place. The original is deleted, unless ``keep_original`` or the setting
         ``keep_originals`` says that it moves to the recovery folder."""
-        j = db.one("SELECT status FROM jobs WHERE id=?", (job_id,))
+        j = db.one("SELECT status, verified_sha256 FROM jobs WHERE id=?", (job_id,))
         if not j or j["status"] != "review_required":
             raise HTTPException(409, "job is not awaiting approval")
+        if app.state.save_in_background:  # one at a time, so approving many does not jam the network
+            if not j["verified_sha256"]:
+                raise HTTPException(409, "this conversion predates content verification; keep the original and "
+                                         "convert again")
+            place = pool.queue_save(job_id, None if keep_original is None else
+                                    "auto_recovery" if keep_original else "auto_replace")
+            return {"ok": True, "queued": True, "place": place}
         try:
             r = pool.finish_replacement(job_id, None if keep_original is None else
                                         "auto_recovery" if keep_original else "auto_replace")

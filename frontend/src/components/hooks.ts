@@ -7,12 +7,13 @@ export function usePoll<T>(load: () => Promise<T>, ms = 3000, deps: unknown[] = 
   const [error, setError] = useState<string | null>(null)
   const query = useRef({ load, onData })
   useEffect(() => { query.current = { load, onData } })
-  const sequence = useRef({ next: 0, applied: 0 })
+  const sequence = useRef({ next: 0, applied: 0, waiting: 0 })
   const refresh = useCallback(() => {
     const state = sequence.current
     const id = ++state.next
     const request = query.current
-    request.load().then(value => {
+    state.waiting++
+    request.load().finally(() => { state.waiting-- }).then(value => {
       if (id <= state.applied) return
       state.applied = id
       setData(value)
@@ -29,7 +30,9 @@ export function usePoll<T>(load: () => Promise<T>, ms = 3000, deps: unknown[] = 
   useEffect(() => {
     const state = sequence.current
     refresh()
-    const look = () => { if (!document.hidden) refresh() }
+    // A slow answer is not asked for again until it comes: piled-up requests would take every connection the
+    // browser allows to this app, and every page would wait.
+    const look = () => { if (!document.hidden && !state.waiting) refresh() }
     const timer = ms ? setInterval(look, ms) : undefined
     if (ms) document.addEventListener('visibilitychange', look)
     return () => {

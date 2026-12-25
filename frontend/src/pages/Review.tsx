@@ -1,9 +1,9 @@
 import { Check, Cpu, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, type Job, mediaName, plural } from '../api'
+import { api, bytes, duration, type Job, mediaName, plural } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog'
-import { Button, ErrorNote, Page } from '../components/ui'
+import { Bar, Button, Card, ErrorNote, Page } from '../components/ui'
 import { JobList } from './Queue'
 import { useKeepOriginals, usePoll } from '../components/hooks'
 
@@ -58,8 +58,8 @@ export default function Review() {
     setErrors(prev => ({ ...prev, [id]: '' }))
     try {
       const decision = action === 'approve' ? `approve?keep_original=${keepOriginals}` : 'reject'
-      await api.post(`/api/jobs/${id}/${decision}`)
-      setFinished(prev => new Set(prev).add(id))
+      const r = await api.post<{ queued?: boolean }>(`/api/jobs/${id}/${decision}`)
+      if (!r?.queued) setFinished(prev => new Set(prev).add(id))  // queued: it stays here, in line, until its turn
       return true
     } catch (e) {
       setErrors(prev => ({ ...prev, [id]: `#${id} · ${mediaName(job)} — ${(e as Error).message}` }))
@@ -90,6 +90,10 @@ export default function Review() {
     }
   }
   const reviewActions = (job: Job) => {
+    if (job.save_place) return <span role="status" className="flex items-center gap-2 text-sm text-accent">
+      <LoaderCircle className="animate-spin" size={15} />
+      {job.save_place === 1 ? 'Saving next…' : `Waiting to save · ${job.save_place - 1} before it`}
+    </span>
     const saving = pending[job.id]
     if (saving || batch.has(job.id)) return <span role="status" className="flex items-center gap-2 text-sm text-accent">
       <LoaderCircle className="animate-spin" size={15} /> {saving ?? 'Waiting for approval batch'}…
@@ -114,6 +118,7 @@ export default function Review() {
         <p key={id} role="status" className="mb-3 text-sm text-accent">#{id} · {label}… Large files can take several minutes. <Link className="underline" to="/queue">View queue</Link></p>)}
       {rows?.some(j => j.message?.includes('\nWarnings: ')) &&
         <p className="mb-3 text-sm text-warn">Approve all skips items with warnings. Review those individually.</p>}
+      <Saving />
       <GpuFailures />
       <JobList reviewActions={reviewActions} url={URL} mode="review" jobsData={{ data: rows, error, refresh }} />
       {selection && (
@@ -129,4 +134,22 @@ export default function Review() {
       )}
     </Page>
   )
+}
+
+/** The approved file being saved now, one at a time. */
+function Saving() {
+  const { data } = usePoll(() => api.get<Job[]>('/api/queue?status=replacing'), 2000)
+  if (!data?.length) return null
+  return <Card title="Saving" className="mb-4">
+    {data.map(j => <div key={j.id} className="mb-2 last:mb-0">
+      <div className="flex justify-between gap-3 text-sm mb-1">
+        <span className="truncate">{mediaName(j)}</span>
+        <span className="text-muted tabular-nums whitespace-nowrap">
+          {j.message?.startsWith('Waiting') ? 'waiting' : `${Math.round(j.progress)}%`}
+          {j.output_size ? ` of ${bytes(j.output_size)}` : ''}{j.eta_s ? ` · ${duration(j.eta_s)} left` : ''}
+        </span>
+      </div>
+      <Bar value={j.progress} max={100} />
+    </div>)}
+  </Card>
 }

@@ -374,10 +374,24 @@ def library_stats(db: Database, library_id: int | None = None) -> dict:
             "estimated_recoverable_bytes": est["s"], "by_codec": by_codec, "by_resolution": by_res}
 
 
+DISK_USAGE_SECONDS = 60
+_disk_usage: dict[str, tuple[float, dict | None]] = {}
+_disk_lock = threading.Lock()
+
+
 def disk_usage(path: str) -> dict | None:
+    """Free space of the drive or share. Remembered for a minute: asking a busy network share can take seconds,
+    and the pages ask every few seconds."""
+    with _disk_lock:
+        hit = _disk_usage.get(path)
+        if hit and time.monotonic() - hit[0] < DISK_USAGE_SECONDS:
+            return hit[1]
     try:
         u = shutil.disk_usage(path)
-        return {"total": u.total, "used": u.used, "free": u.free}
+        found = {"total": u.total, "used": u.used, "free": u.free}
     except OSError:
-        return None
+        found = None
+    with _disk_lock:
+        _disk_usage[path] = (time.monotonic(), found)
+    return found
 

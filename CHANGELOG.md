@@ -4,6 +4,7 @@
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.25 | Approved files saved one at a time with a progress bar; pages no longer jam on a slow server |
 | 0.1.7.24 | Dolby Vision 8.6 that comes back labelled 8.1 passes the check; Try again with the processor only for picture failures; seven review fixes (convert again, sound tracks, Don't convert, Convert window size, paused time, scan on adding) |
 | 0.1.7.23 | Files with paths over 260 characters are scanned and converted; scan problems show on the library; Other videos page |
 | 0.1.7.22 | Don't convert button (hides a video without removing it), green Convert button, sortable TV Shows page with convert time per series |
@@ -35,6 +36,11 @@
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.25 · Local Windows build · 25 December 2026
+
+* **Approved files are saved one at a time**, in the order you approve them. Approving many at once used to copy them all to the server together, which jammed the network, slowed conversions to a crawl and froze the pages. The Review page shows the one being saved with a progress bar, and the others as "Waiting to save". A file waiting its turn is still waiting for approval: Reject still works, and after a restart you approve it again.
+* **Pages no longer jam when the server is slow.** A page waits for an answer before asking again, and the app remembers free space for a minute. Before, a slow free-space check (6 seconds or more on a busy network share) piled up requests until every Media Optimizer tab sat on "Loading".
 
 ## 0.1.7.24 · Local Windows build · 25 December 2026
 

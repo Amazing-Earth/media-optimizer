@@ -50,6 +50,8 @@ export type Subtitle = {
   progress?: { part: number | null; eta_s: number | null; step: 'starting' | 'searching' | 'reading' | 'comparing' } | null
 }
 export type Job = {
+  /** Approved and in line to be saved: 1 is saved next. */
+  save_place?: number | null
   id: number; media_id: number; profile: string; profile_name: string; status: string; priority: number; position: number
   hardware: string; progress: number; fps: number | null; eta_s: number | null; source_size: number
   output_size: number | null; output_path: string | null; engine_version: string | null; message: string | null; attempts: number

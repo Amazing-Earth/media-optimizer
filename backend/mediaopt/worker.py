@@ -6,6 +6,7 @@ child process at reduced priority; its stdout progress lines are parsed live.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
 import os
@@ -98,6 +99,11 @@ class WorkerPool:
         self.plex_subtitles = None  # set when the connections are there
         self.on_added: Callable[[str], None] = lambda path: None  # a subtitle was saved next to a video
         self._media_locks: dict[int, threading.Lock] = {}
+        # Saving copies a whole video, often over the network: one at a time, in the order approved.
+        self._save_turn = threading.Lock()
+        self._saves: collections.deque[tuple[int, str | None]] = collections.deque()
+        self._save_wake = threading.Condition()
+        self._saver: threading.Thread | None = None
         self._reviews: dict[int, replace.ReviewGuard] = {}
         self.on_replaced: Callable[[str], None] = lambda path: None
 
@@ -294,6 +300,7 @@ class WorkerPool:
             return self._reviews.pop(jid, None) or replace.ReviewGuard()
 
     def discard_review(self, job_id: int, status: str) -> bool:
+        self.forget_save(job_id)  # rejected while waiting for its turn to be saved
         row = self.db.one("SELECT media_id FROM jobs WHERE id=?", (job_id,))
         if not row:
             return False
@@ -849,12 +856,21 @@ class WorkerPool:
                 jobs.begin_step(self.db, jid, "save")
                 jobs.set_status(self.db, jid, "replacing", "Replacing the original", progress=0, eta_s=None)
             try:
-                r = self.replacer.replace(
-                    jid, media["path"], job["output_path"], mode, job["source_size"], job["source_mtime_ns"],
-                    lib["recovery_path"], lib["root_path"], self._shows(jid, can_stop=False),
-                    expected_digest=job["verified_sha256"], guard=guard if job["status"] == "review_required" else None,
-                    on_commit=lambda j, result: self._record_replacement(j, result, notes),
-                )
+                if not self._save_turn.acquire(blocking=False):
+                    jobs.set_status(self.db, jid, "replacing", "Waiting for the save before it to finish",
+                                    progress=0, eta_s=None)
+                    self._save_turn.acquire()
+                    jobs.set_status(self.db, jid, "replacing", "Replacing the original", progress=0, eta_s=None)
+                try:
+                    r = self.replacer.replace(
+                        jid, media["path"], job["output_path"], mode, job["source_size"], job["source_mtime_ns"],
+                        lib["recovery_path"], lib["root_path"], self._shows(jid, can_stop=False),
+                        expected_digest=job["verified_sha256"],
+                        guard=guard if job["status"] == "review_required" else None,
+                        on_commit=lambda j, result: self._record_replacement(j, result, notes),
+                    )
+                finally:
+                    self._save_turn.release()
             except Exception as e:
                 if self.db.one("SELECT status FROM jobs WHERE id=?", (jid,))["status"] != "completed":
                     journal = self.replacer.pending(jid)
@@ -868,6 +884,44 @@ class WorkerPool:
         except Exception as e:
             self.db.event("warning", "integrations", f"after job {jid}: {e}")
         return r
+
+    def queue_save(self, jid: int, mode: str | None = None) -> int:
+        """Save an approved conversion after the ones approved before it. Returns its place in line, 1 = next.
+
+        The job stays waiting for approval until its turn; after a restart it is simply approved again."""
+        with self._save_wake:
+            line = [j for j, _ in self._saves]
+            if jid not in line:
+                self._saves.append((jid, mode))
+                line.append(jid)
+            if not self._saver or not self._saver.is_alive():
+                self._saver = threading.Thread(target=self._save_loop, daemon=True, name="saver")
+                self._saver.start()
+            self._save_wake.notify()
+            return line.index(jid) + 1
+
+    def waiting_saves(self) -> list[int]:
+        """Approved jobs in line to be saved, the one being saved first."""
+        with self._save_wake:
+            return [j for j, _ in self._saves]
+
+    def forget_save(self, jid: int) -> None:
+        with self._save_wake:
+            self._saves = collections.deque(x for x in self._saves if x[0] != jid)
+
+    def _save_loop(self) -> None:
+        while not self._stop.is_set():
+            with self._save_wake:
+                if not self._saves:
+                    self._save_wake.wait(5)
+                    continue
+                jid, mode = self._saves[0]
+            try:
+                self.finish_replacement(jid, mode)
+            except Exception as e:  # its job shows why; the next one goes on
+                self.db.event("warning", "worker", f"Job {jid} could not be saved: {e}")
+            finally:
+                self.forget_save(jid)
 
     def _check_collision(self, final: str, mid: int) -> list[dict]:
         rows = self.db.query("SELECT id,missing FROM media_files WHERE " + scanner._PATH_LOOKUP + " AND id<>?",
