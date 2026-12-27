@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -183,7 +184,7 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
             if late.is_set():
                 return False, "decode check timed out"
             messages.seek(0)
-            err = messages.read().decode(errors="replace").strip()
+            err = real_errors(messages.read().decode(errors="replace"))
         before += length or 0
         if proc.returncode != 0 or err:
             errors.append(err[:500] or f"exit {proc.returncode}")
@@ -191,6 +192,16 @@ def decode_check(path: str, ffmpeg: str | None = None, mode: str = "full",
         return decode_check(path, ffmpeg, mode, duration_s, register, timeout, progress,
                             hwaccel=None, fallback_cpu=False, maps=maps, window=window, label=label, reached=reached)
     return (not errors), "; ".join(errors)
+
+
+# Complaints of the "null" output, which only throws the frames away: two frames with the same time stamp, as in
+# videos with a variable frame rate. The picture itself decoded fine (found with an upscaled 60 fps remux).
+_NOT_DECODING = re.compile(r"^\[null @ [0-9a-fA-Fx]+\] Application provided invalid, non monotonically increasing dts")
+
+
+def real_errors(text: str) -> str:
+    """The decoder errors in ffmpeg's messages, without those of the null output."""
+    return "\n".join(line for line in text.strip().splitlines() if not _NOT_DECODING.match(line)).strip()
 
 
 def measure_hw_verify(sample: str, frames: int, ffmpeg: str | None = None,

@@ -4,6 +4,7 @@
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.26 | Doubled-up time stamps no longer fail the decode check |
 | 0.1.7.25 | Approved files saved one at a time with a progress bar; pages no longer jam on a slow server |
 | 0.1.7.24 | Dolby Vision 8.6 that comes back labelled 8.1 passes the check; Try again with the processor only for picture failures; seven review fixes (convert again, sound tracks, Don't convert, Convert window size, paused time, scan on adding) |
 | 0.1.7.23 | Files with paths over 260 characters are scanned and converted; scan problems show on the library; Other videos page |
@@ -36,6 +37,10 @@
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.26 · Local Windows build · 26 December 2026
+
+* **Videos with doubled-up time stamps pass the decode check.** Some variable frame rate videos, such as AI-upscaled 60 fps remuxes, have frames that share a time stamp. FFmpeg's null output complains about that ("non monotonically increasing dts"), and the check counted it as a decoding error, even though the original gives the same message and the picture decodes fine. That message is now ignored; real decoder errors still fail the check.
 
 ## 0.1.7.25 · Local Windows build · 25 December 2026
 

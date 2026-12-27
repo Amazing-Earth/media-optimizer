@@ -139,3 +139,13 @@ def test_approved_files_are_saved_one_at_a_time_in_order(app_env, library, monke
             break
         time.sleep(0.05)
     assert order == ids and most[0] == 1 and pool.waiting_saves() == []
+
+
+def test_null_output_time_stamp_complaints_are_not_decoding_errors():
+    """A variable frame rate remux gave these from ffmpeg's null output; the picture decoded fine."""
+    from mediaopt.engines import verify
+    dts = ("[null @ 0000024bfadc0900] Application provided invalid, non monotonically increasing dts to muxer in "
+           "stream 0: 23991 >= 23991")
+    assert verify.real_errors(f"{dts}\n{dts}\n") == ""
+    bad = "[hevc @ 000001] Could not find ref with POC 12"
+    assert verify.real_errors(f"{dts}\n{bad}") == bad
