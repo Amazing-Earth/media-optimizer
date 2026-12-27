@@ -85,6 +85,8 @@ def test_review_offers_converting_again_without_the_track(app_env, library, monk
                 and maps in (None, ["-map", "0:a:0"]):
             kwargs.get("reached", {})["at"] = 6.5
             return False, "[ac3 @ 0] exponent 25 is out-of-range"
+        if kwargs.get("window"):  # the original at that moment: as if it played cleanly, so this is a real problem
+            return True, ""
         return real(path, *args, maps=maps, **kwargs)
     monkeypatch.setattr(verify, "decode_check", check)
     m = _media(client, "Damaged Sound")

@@ -149,3 +149,31 @@ def test_null_output_time_stamp_complaints_are_not_decoding_errors():
     assert verify.real_errors(f"{dts}\n{dts}\n") == ""
     bad = "[hevc @ 000001] Could not find ref with POC 12"
     assert verify.real_errors(f"{dts}\n{bad}") == bad
+
+
+def test_sound_problems_at_the_very_end_or_copied_from_the_original_are_notes():
+    from mediaopt.engines import verify
+    end = {"track": 0, "source_track": 0, "language": "eng", "codec": "truehd", "channels": 8, "at": 7591.21,
+           "in_original": True}
+    same = {"track": 4, "source_track": 4, "language": "eng", "codec": "eac3", "channels": 6, "at": 180.1,
+            "in_original": True}
+    new = {**same, "track": 1, "source_track": 1, "in_original": False}
+    real, notes = verify.sort_problems([end, same, new], 7591.23)
+    assert real == [new] and notes == [same]
+    assert verify.note_text(same) == ("Sound track 5 (English, EAC3 5.1) has a short glitch at about 3:00, "
+                                      "the same as the original")
+
+
+def test_review_says_which_track_is_the_only_one_in_its_language(app_env, library):
+    app, client, _ = _setup(app_env, library)
+    db, m = app.state.db, _media(client, "Test Movie")
+    jid = client.post("/api/queue", json={"media_ids": [m["id"]]}).json()["added"][0]
+    audio = [{"language": "rus"}, {"language": "rus"}, {"language": "eng"}]
+    db.execute("UPDATE media_files SET probe_json=?, duration_s=3000 WHERE id=?", (json.dumps({"audio": audio}),
+                                                                                    m["id"]))
+    problems = [{"track": 2, "source_track": 2, "language": "eng", "at": 100, "in_original": False},
+                {"track": 0, "source_track": 0, "language": "rus", "at": 2999.5, "in_original": False}]
+    db.execute("UPDATE jobs SET status='review_required', track_problems=? WHERE id=?", (json.dumps(problems), jid))
+    row = client.get("/api/queue", params={"status": "review_required"}).json()[0]
+    assert [(p["track"], p["only_in_language"], p["language_name"]) for p in row["track_problems"]] == \
+        [(2, True, "English")]  # the one at the very end is left out

@@ -960,9 +960,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sts = tuple(status.split(",")) if status else jobs.ACTIVE
         # checking: compares subtitles with the speech now, which can be skipped
         line = pool.waiting_saves()
+        rows = jobs.list_jobs(db, sts)
+        for j in rows:
+            if j["track_problems"]:
+                _judge_problems(j)
         return [{**j, "checking": j["id"] in pool.checking,
-                 "save_place": line.index(j["id"]) + 1 if j["id"] in line else None}
-                for j in jobs.list_jobs(db, sts)]
+                 "save_place": line.index(j["id"]) + 1 if j["id"] in line else None} for j in rows]
+
+    def _judge_problems(j: dict) -> None:
+        """Results checked before 0.1.7.27 kept every problem: sort them the same way now, and say which track is
+        the only one in its language (leaving that out would take the language away)."""
+        m = db.one("SELECT duration_s, probe_json FROM media_files WHERE id=?", (j["media_id"],)) or {}
+        real, _ = verify.sort_problems(j["track_problems"], m.get("duration_s"))
+        audio = (json.loads(m.get("probe_json") or "null") or {}).get("audio") or []
+        gone = set(j["audio_leave_out"] or [])
+        for p in real:
+            lang = p.get("language")
+            others = [a for i, a in enumerate(audio) if i != p["source_track"] and i not in gone
+                      and a.get("language") == lang and not any(q["source_track"] == i for q in real)]
+            p["only_in_language"] = bool(lang and lang != "und" and not others)
+            p["language_name"] = subtitles.LANGUAGE_NAMES.get(lang or "", lang)
+        j["track_problems"] = real
 
     @app.get("/api/history")
     def history(limit: int = Query(200, ge=1, le=2000)):
@@ -1112,6 +1130,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not j or j["status"] != "review_required":
             raise HTTPException(409, "job is not awaiting approval")
         problems = json.loads(j["track_problems"]) if j["track_problems"] else []
+        dur = (db.one("SELECT duration_s FROM media_files WHERE id=?", (j["media_id"],)) or {}).get("duration_s")
+        problems = verify.sort_problems(problems, dur)[0]
         leave = body.tracks if body.tracks is not None else [p["source_track"] for p in problems]
         if why := jobs.why_not_again(db, j, leave):  # before the finished file is thrown away
             raise HTTPException(409, why)

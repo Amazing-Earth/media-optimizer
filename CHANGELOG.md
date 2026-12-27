@@ -4,6 +4,7 @@
 
 | Version | Main changes |
 | --- | --- |
+| 0.1.7.27 | Sound track checks: nothing for the end of the file, a quiet note for glitches the original has too, a warning before leaving out a language |
 | 0.1.7.26 | Doubled-up time stamps no longer fail the decode check |
 | 0.1.7.25 | Approved files saved one at a time with a progress bar; pages no longer jam on a slow server |
 | 0.1.7.24 | Dolby Vision 8.6 that comes back labelled 8.1 passes the check; Try again with the processor only for picture failures; seven review fixes (convert again, sound tracks, Don't convert, Convert window size, paused time, scan on adding) |
@@ -37,6 +38,12 @@
 2. Finish reviewing any conversions made before 0.1.7.3 if possible. After upgrading, those jobs lack a saved verification checksum. **Dismiss** keeps both files. Run the conversion again to create a result you can approve.
 3. Check **Settings → Originals**. Approval deletes the original by default. Turn on recovery if you want to retain it. Review automatic libraries because smaller savings can now qualify for conversion.
 4. Rescan your libraries to refresh eligibility. Clear the **Movies** percentage filter to see items with small or unknown savings.
+
+## 0.1.7.27 · Local Windows build · 27 December 2026
+
+* **No sound track alarm for the end of the file.** The last sound packet is often cut short where a file ends, a few hundredths of a second after the credits. That is no longer reported as a problem.
+* **A glitch the original has too is a quiet note.** When a sound track has a short glitch at the same moment in the original, the conversion copied it faithfully and converting again would not mend it. It now appears among the warnings ("has a short glitch at about 3:00, the same as the original") instead of the yellow box that offers to convert again without the track. Results checked before this version are sorted the same way.
+* **Warning before leaving out a language.** If the track with a problem is the only one in its language, for example the only English track among Russian ones, the Review page says so, and Convert again without this track asks first.
 
 ## 0.1.7.26 · Local Windows build · 26 December 2026
 

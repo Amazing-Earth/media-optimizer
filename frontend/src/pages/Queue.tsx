@@ -31,14 +31,16 @@ export type JobsData = { data: Job[] | null; error: string | null; refresh: () =
 function TrackProblems({ job, pending, onAgain }: { job: Job; pending: boolean; onAgain: () => void }) {
   const problems = job.track_problems ?? []
   const n = problems.length
+  const lonely = problems.filter(p => p.only_in_language)
   return <div role="status" className="mt-3 rounded border border-warn/40 bg-warn/10 px-3 py-2 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="font-medium text-warn flex items-center gap-1.5"><TriangleAlert size={15} /> {n === 1 ? 'A sound track has a problem' : `${n} sound tracks have problems`}</div>
       <Button kind="soft" disabled={pending} title="Dismisses this result and converts the original again, leaving these sound tracks out"
-        onClick={() => { if (window.confirm(`Convert again without ${n === 1 ? 'this sound track' : 'these sound tracks'}? This result is dismissed and the original stays as it is.`)) onAgain() }}>
+        onClick={() => { if (window.confirm(`${lonely.map(p => `Sound track ${p.track + 1} is the only ${p.language_name ?? p.language} sound track. Without it, this video has no ${p.language_name ?? p.language} sound.\n\n`).join('')}Convert again without ${n === 1 ? 'this sound track' : 'these sound tracks'}? This result is dismissed and the original stays as it is.`)) onAgain() }}>
         <RotateCcw size={14} /> Convert again without {n === 1 ? 'this track' : 'these tracks'}</Button>
     </div>
     <ul className="mt-1.5 space-y-0.5">{problems.map(p => <li key={p.track} className="break-words">{p.text ?? `Sound track ${p.track + 1} does not play cleanly`}</li>)}</ul>
+    {lonely.map(p => <p key={p.track} className="mt-1.5 font-medium text-warn">Sound track {p.track + 1} is the only {p.language_name ?? p.language} sound track. Leaving it out takes {p.language_name ?? p.language} away.</p>)}
     <p className="mt-1.5 text-xs text-muted">The picture plays cleanly. Approve to keep the new file as it is, or convert again without {n === 1 ? 'this track' : 'these tracks'}.</p>
   </div>
 }

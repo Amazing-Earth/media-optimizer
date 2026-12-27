@@ -345,14 +345,41 @@ def verify_output(source: MediaInfo, source_size: int, output_path: str, profile
     problems = None if ok else track_problems(output_path, out, ffmpeg_path, decode_mode, register, progress, hwaccel,
                                               source_path, audio_sources)
     if problems:
-        res.add("decodes without errors", True, "the picture plays cleanly; see the sound track problems")
-        for p in problems:
+        real, notes = sort_problems(problems, out.duration_s)
+        res.add("decodes without errors", True,
+                "the picture plays cleanly; see the sound track problems" if real else
+                "the picture plays cleanly; the sound has only what the original has too")
+        for p in real:
             p["text"] = problem_text(p)
-        res.track_problems = problems
-        res.warnings += [p["text"] for p in problems]
+        res.track_problems = real
+        res.warnings += [p["text"] for p in real] + [note_text(p) for p in notes]
     else:
         res.add("decodes without errors", ok, detail)
     return res
+
+
+# The last moment of a file: the final sound packet is often cut short where the file ends, which no one hears.
+END_SECONDS = 1.5
+
+
+def sort_problems(problems: list[dict], duration_s: float | None) -> tuple[list[dict], list[dict]]:
+    """Which sound track problems are worth a decision, and which only a note.
+
+    A problem in the last moment of the file is left out. One the original has at the same moment was copied
+    faithfully; converting again would not mend it, so it is a note."""
+    real, notes = [], []
+    for p in problems:
+        if p.get("at") is not None and duration_s and p["at"] >= duration_s - END_SECONDS:
+            continue
+        (notes if p.get("in_original") else real).append(p)
+    return real, notes
+
+
+def note_text(p: dict) -> str:
+    """"Sound track 5 (English, EAC3 5.1) has a short glitch at about 3:00, the same as the original"."""
+    return problem_text({**p, "in_original": None}).replace(
+        " does not play cleanly from about ", " has a short glitch at about ").replace(
+        " does not play cleanly", " has a short glitch") + ", the same as the original"
 
 
 def _clock(seconds: float) -> str:

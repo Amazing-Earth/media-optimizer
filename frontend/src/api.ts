@@ -66,6 +66,8 @@ export type Job = {
 export type TrackProblem = {
   track: number; source_track: number; language: string | null; codec: string | null; channels: number | null
   at: number | null; detail: string; in_original: boolean | null; text?: string
+  /** The only sound track in its language: leaving it out takes the language away. */
+  only_in_language?: boolean; language_name?: string | null
 }
 export type Library = {
   id: number; name: string; kind: 'movies' | 'tv' | 'other'; root_path: string; temp_path: string | null
